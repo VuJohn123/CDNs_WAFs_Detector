@@ -1,0 +1,139 @@
+// test-manifest.js — manifest validity, version single-sourcing, build parity.
+// ============================================================
+// Zero dependencies: `node test/test-manifest.js`.
+// Asserts, for BOTH builds:
+//   • manifest.json is valid JSON and a well-formed MV3 manifest
+//   • version === package.json version (single source of truth)
+//   • every referenced local file (popup, background, sidepanel, icons,
+//     default_locale messages) actually exists
+//   • CHANGELOG.md carries a "## v<version>" heading
+// And, across builds:
+//   • Chrome uses background.service_worker; Firefox uses background.scripts
+//     + browser_specific_settings.gecko
+//   • the two build trees are byte-identical except manifest.json
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const BUILDS = ['Chrome_CDNs_WAFs_Detector', 'FireFox_CDNs_WAFs_Detector'];
+
+let pass = 0;
+const failures = [];
+function check(cond, msg) { if (cond) pass++; else failures.push(msg); }
+
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const VERSION = String(pkg.version || '');
+check(/^\d+\.\d+\.\d+$/.test(VERSION), `package.json version "${VERSION}" is not X.Y.Z`);
+
+const manifests = {};
+
+for (const b of BUILDS) {
+  const dir = path.join(ROOT, b);
+  const mPath = path.join(dir, 'manifest.json');
+
+  // ── valid JSON + MV3 skeleton ──────────────────────────────
+  let m;
+  try { m = JSON.parse(fs.readFileSync(mPath, 'utf8')); }
+  catch (e) { check(false, `${b}/manifest.json is not valid JSON: ${e.message}`); continue; }
+  manifests[b] = m;
+
+  check(m.manifest_version === 3, `${b}: manifest_version must be 3`);
+  check(m.name === '__MSG_extName__', `${b}: name must be __MSG_extName__`);
+  check(typeof m.description === 'string' && m.description.length > 0, `${b}: missing description`);
+  check(m.default_locale === 'en', `${b}: default_locale must be en`);
+
+  // ── version single-sourcing ────────────────────────────────
+  check(m.version === VERSION, `${b}: manifest version "${m.version}" !== package.json "${VERSION}"`);
+
+  // ── action / icons ─────────────────────────────────────────
+  check(m.action && typeof m.action.default_popup === 'string', `${b}: action.default_popup missing`);
+  check(m.icons && m.icons['16'] && m.icons['128'], `${b}: icons 16/128 missing`);
+
+  // ── referenced local files exist ───────────────────────────
+  const refs = [];
+  if (m.action && m.action.default_popup) refs.push(m.action.default_popup);
+  if (m.side_panel && m.side_panel.default_path) refs.push(m.side_panel.default_path);
+  if (m.sidebar_action && m.sidebar_action.default_panel) refs.push(m.sidebar_action.default_panel);
+  const bg = m.background || {};
+  if (bg.service_worker) refs.push(bg.service_worker);
+  if (Array.isArray(bg.scripts)) for (const s of bg.scripts) refs.push(s);
+  if (m.icons) for (const ic of Object.values(m.icons)) refs.push(ic);
+  for (const r of refs) check(fs.existsSync(path.join(dir, r)), `${b}: referenced file missing: ${r}`);
+
+  // default_locale messages file must exist and define extName.
+  const msgPath = path.join(dir, '_locales', m.default_locale || 'en', 'messages.json');
+  let okMsg = fs.existsSync(msgPath);
+  check(okMsg, `${b}: _locales/${m.default_locale || 'en'}/messages.json missing`);
+  if (okMsg) {
+    try {
+      const msgs = JSON.parse(fs.readFileSync(msgPath, 'utf8'));
+      check(msgs.extName && msgs.extName.message, `${b}: messages.json missing extName`);
+    } catch (e) { check(false, `${b}: messages.json invalid: ${e.message}`); }
+  }
+
+  // ── background.js must be one of the referenced scripts ────
+  check(fs.existsSync(path.join(dir, 'background.js')), `${b}: background.js missing`);
+
+  // ── CHANGELOG carries this version ─────────────────────────
+  const clPath = path.join(dir, 'CHANGELOG.md');
+  let okCl = fs.existsSync(clPath);
+  check(okCl, `${b}: CHANGELOG.md missing`);
+  if (okCl) {
+    const cl = fs.readFileSync(clPath, 'utf8');
+    const heading = new RegExp(`^##\\s+v${VERSION.replace(/\./g, '\\.')}(?:\\s|$)`, 'm');
+    check(heading.test(cl), `${b}: CHANGELOG.md missing "## v${VERSION}" heading`);
+  }
+}
+
+// ── browser-specific manifest shape ──────────────────────────
+if (manifests.Chrome_CDNs_WAFs_Detector && manifests.FireFox_CDNs_WAFs_Detector) {
+  const c = manifests.Chrome_CDNs_WAFs_Detector;
+  const f = manifests.FireFox_CDNs_WAFs_Detector;
+  check(c.background && c.background.service_worker, 'Chrome: background.service_worker required');
+  check(!c.background || !c.background.scripts, 'Chrome: must not use background.scripts');
+  check(f.background && Array.isArray(f.background.scripts), 'Firefox: background.scripts[] required');
+  check(f.browser_specific_settings && f.browser_specific_settings.gecko, 'Firefox: gecko settings required');
+  check(f.browser_specific_settings.gecko.id, 'Firefox: gecko.id required');
+}
+
+// ── build parity: byte-identical except manifest.json ────────
+function walk(dir, base) {
+  let out = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) out = out.concat(walk(full, base));
+    else out.push(path.relative(base, full));
+  }
+  return out;
+}
+{
+  const [cb, fb] = BUILDS;
+  const cDir = path.join(ROOT, cb), fDir = path.join(ROOT, fb);
+  const cFiles = walk(cDir, cDir).sort();
+  const fFiles = walk(fDir, fDir).sort();
+  const onlyC = cFiles.filter(x => !fFiles.includes(x));
+  const onlyF = fFiles.filter(x => !cFiles.includes(x));
+  check(onlyC.length === 0, `${cb} has files absent from Firefox: ${onlyC.join(', ')}`);
+  check(onlyF.length === 0, `Firefox has files absent from ${cb}: ${onlyF.join(', ')}`);
+
+  let differing = [];
+  for (const rel of cFiles) {
+    if (!fFiles.includes(rel)) continue;
+    if (rel === 'manifest.json') continue; // the one allowed difference
+    const a = fs.readFileSync(path.join(cDir, rel));
+    const b = fs.readFileSync(path.join(fDir, rel));
+    if (!a.equals(b)) differing.push(rel);
+  }
+  check(differing.length === 0,
+    `builds differ outside manifest.json: ${differing.join(', ')}`);
+}
+
+// ── report ───────────────────────────────────────────────────
+if (failures.length) {
+  console.error(`\n✗ test-manifest: ${failures.length} failure(s), ${pass} passed:`);
+  for (const f of failures) console.error('  - ' + f);
+  process.exit(1);
+}
+console.log(`✓ test-manifest: ${pass} assertions passed (version ${VERSION}, both builds at parity).`);

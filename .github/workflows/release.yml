@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install (zero deps)
+        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+
+      - name: Verify version + run tests before packaging
+        run: |
+          npm run version:check
+          npm run check
+          npm test
+
+      - name: Resolve version
+        id: ver
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Stage clean builds (exclude dev-only files)
+        run: |
+          rm -rf dist && mkdir -p dist
+          for pair in "Chrome_CDNs_WAFs_Detector chrome" "FireFox_CDNs_WAFs_Detector firefox"; do
+            set -- $pair
+            src="$1"; label="$2"
+            stage="dist/stage-$label"
+            mkdir -p "$stage"
+            # Copy everything except dev-only artifacts (mirrors Create-Releases.ps1).
+            rsync -a --exclude '.git' --exclude '.gitignore' --exclude 'Commit.cmd' \
+              --exclude 'worker' --exclude '.wrangler' --exclude 'L.zip' \
+              "$src"/ "$stage"/
+            ( cd "$stage" && zip -qr "../../cdnwaf-detector-$label-v${{ steps.ver.outputs.version }}.zip" . )
+          done
+          ls -la dist/*.zip
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: v${{ steps.ver.outputs.version }}
+          body: |
+            Automated release for v${{ steps.ver.outputs.version }}.
+            See CHANGELOG.md in the repo for full details.
+          files: |
+            dist/cdnwaf-detector-chrome-v${{ steps.ver.outputs.version }}.zip
+            dist/cdnwaf-detector-firefox-v${{ steps.ver.outputs.version }}.zip

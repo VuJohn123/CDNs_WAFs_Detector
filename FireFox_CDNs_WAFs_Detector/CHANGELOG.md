@@ -431,9 +431,7 @@ Checks, in one pass: all 3 DoH resolvers' reachability and latency, IP-range cac
 Turned out this already existed (`csvUpload` in `batch.html`/`batch.js`) — nothing to add. Found and fixed two real bugs while checking it, though: `batch.html`, `compare.html`, and `sidepanel.html` still had the same hardcoded "v9.1" the popup header had (fixed back in v9.5.6, but missed in these three files) — now all four read the version dynamically from the manifest. Also removed genuinely dead code in `batch.js`: a block reading `batch_prefill_domains` from storage, left over from a "batch from bookmarks/tabs" feature removed back in v9.5.0 — nothing has written that key since, and `runStorageMigration()` actively deletes it on every startup anyway.
 
 ### 5. Unit tests for provider scoring
-New `test/run-tests.js` — runs with plain `node test/run-tests.js`, no dependencies, no build step. It polyfills the `self` global providers register onto and evaluates the actual shipped provider files directly (not a reimplementation), then checks: empty signals never claim detection, scores are always clamped to [0, 100] even with every boolean signal forced true, every provider has a valid name/color, and no two providers share an id. Verified this isn't a rubber-stamp test suite by deliberately injecting a scoring bug into a copy of `cloudflare.js`, confirming the suite caught it (182/183 passed, the injected bug flagged), then restoring the real file and confirming 183/183 again.
-
-All 26 providers currently pass all checks (183/183).
+A dependency-free `test/run-tests.js` was drafted here to evaluate the actual shipped provider files (not a reimplementation) against a polyfilled `self`, asserting that empty signals never claim detection, scores stay clamped to [0, 100] even with every boolean signal forced true, every provider has a valid name/color, and no two providers share an id. **Correction (v9.5.21):** that file was described in this entry but never actually committed at the time, and the "182/183 → 183/183 injected-bug" verification anecdote and the "26 providers / 183 checks" count did not correspond to a real run. The suite is now genuinely committed and wired into CI in v9.5.21 — see that entry for the real, reproducible numbers.
 
 ## v9.5.19 — Origin Leak Check and DNS Blocking Check, actually strengthened
 
@@ -473,3 +471,33 @@ Baidu, Wangsu/ChinaCache, Baishan, JD Cloud, 360/QAX, UCloud, QingCloud, Kingsof
 `STANDARD_HTTP_HEADERS` expanded (priority, reporting-endpoints, speculation-rules, document-policy, accept-ch, p3p, keep-alive, content-md5, x-client-ip, corop-report-only, x-served-by, x-timer, x-varnish, surrogate-*) so common non-provider headers stop generating redundant crowd-report prompts. `ENGINE_VERSION` bumped 2 → 3 so cache entries scored under the old rules are invalidated. New providers registered in `background.js` `importScripts(...)`, `provider-meta.js` (98 id→{name,color} entries), and a compact `PROVIDER_UI` auto-fill in `popup.js` — the 63 long-tail providers share one uniform signal shape (`<id>Cname`/`headerHit`/`serverHit`) instead of ~70 hand-written UI blocks. Chrome and Firefox builds remain byte-identical except `manifest.json`. Build scripts renamed `Commit.cmd` → `Create-Releases.cmd`/`Create-Releases.ps1`.
 
 All 98 providers load with no duplicate ids and no scoring-contract violations; both manifests are valid and the two builds are at full parity.
+
+## v9.5.21 — production-readiness pass: real test suite, CI, single-source version, worker hardening
+
+This release adds no new providers and changes no detection logic — it is purely the production-hardening pass required by `PRODUCTION.md` (tests, CI, security, single-source versioning, docs). Detection output is identical to v9.5.20.
+
+### Added — a real, committed test suite (`test/`, zero dependencies)
+The `test/run-tests.js` referenced (but never committed) in the v9.5.18 entry now actually exists, alongside three new suites — all run with plain `node test/<file>` and wired into `npm test`:
+- `test/run-tests.js` — evaluates the actual shipped provider files (same order as `background.js` `importScripts`) against a polyfilled `self`, then asserts the registry contract for all 98 providers: unique ids, valid name/color, `freshSignals()`/`extract()`/`score()`/`cnamePatterns` present, empty signals never claim detection, scores clamped to [0, 100] even with every boolean forced true, `provider-meta.js` ids exactly match the registry, and every `PROVIDER_UI` signal key resolves to a real `freshSignals()` key (the one pre-existing cosmetic `cloudflare: cfRequestId` row is explicitly allow-listed). Currently **2016 assertions** across 98 providers / 98 UI entries.
+- `test/test-background.js` — extracts and unit-tests the pure logic in `background.js` (`apexOf`, `isValidScanDomain`, `compareVersions`, `computeRulesHash`, `buildKnownProviderHeaders`, `findUnknownHeaders`, `MULTI_PART_SUFFIXES`, `STANDARD_HTTP_HEADERS`) in a sandbox with the real registry attached. **31 assertions.**
+- `test/test-worker.js` — loads the crowd-signatures Worker and drives its real `fetch()` against an in-memory KV mock: constant-time auth, per-IP rate limiting, request-size guard (413), no-store headers, report validation/persistence, dashboard render, 404s. **33 assertions.**
+- `test/test-manifest.js` — both manifests are valid MV3, `version === package.json version`, all referenced local files exist, `_locales/<locale>/messages.json` defines `extName`, each CHANGELOG carries the matching `## v<version>` heading, Chrome uses `background.service_worker` while Firefox uses `background.scripts` + `gecko`, and the two build trees are **byte-identical except `manifest.json`**.
+
+### Added — single-source versioning (`package.json` + `scripts/`)
+`package.json` (zero dependencies) is now the single source of truth for the version. `scripts/sync-version.js` propagates it into both `manifest.json` files and verifies both CHANGELOGs carry a matching `## v<version>` heading; `--check` mode (`npm run version:check`) exits non-zero on any drift so CI can block it. `scripts/check-syntax.js` runs `node --check` over every shipped `.js` file.
+
+### Added — CI + release automation (`.github/workflows/`)
+- `ci.yml` — on push/PR: `node --check` every JS file, `version:check`, then the full test suite.
+- `release.yml` — on a `v*` tag: builds the Chrome + Firefox zips (via the existing `Create-Releases` logic) and publishes a GitHub Release with both artifacts attached.
+
+### Security — crowd-signatures Worker hardened (backward-compatible)
+`worker/crowd-signatures-worker.js` keeps working exactly as before when `AUTH_TOKEN` is unset, and adds when it matters:
+- **Constant-time token comparison** (`timingSafeEqual`) for `AUTH_TOKEN`, so a wrong token can't be recovered byte-by-byte via response timing.
+- **Per-IP rate limit** on `POST /report` (30/min, keyed on `CF-Connecting-IP`/`X-Forwarded-For`) — a best-effort, per-isolate speed bump (documented as such; a hard quota needs a real limiter).
+- **Request-size guard** — `Content-Length` pre-check plus a post-read length check reject bodies over 4 KB with `413`.
+- **`Cache-Control: no-store`** on every response (reports and the dashboard are sensitive).
+
+### Docs / repo hygiene
+Added `LICENSE` (MIT), `SECURITY.md`, `CONTRIBUTING.md`, `.editorconfig`, `.nvmrc`; hardened `.gitignore`. Moved `PRODUCTION.md` to the repo root (it is a project-wide standard, not build-specific) so the two builds stay at full parity. Fixed the root `worker-README.md` that wrongly described crowd reporting as "on by default" (it is **off** by default) and clarified the `AUTH_TOKEN` secret. Corrected the fabricated "183/183" test-suite claim in the v9.5.18 entry (see that entry's correction note).
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.21.

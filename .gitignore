@@ -1,12 +1,23 @@
-# Archives / temp / OS junk
+# Archives / build output / temp / OS junk
 *.zip
 *.tmp
 *.log
 *.swp
+*.bak
 .DS_Store
 Thumbs.db
+
+# Dependencies (this project has none at runtime, but tooling may create this)
 node_modules/
+npm-debug.log*
+
+# Editors / IDEs
 .vscode/
+.idea/
 
 # Cloudflare Workers local dev cache — never commit this
 .wrangler/
+
+# Local release staging
+dist/
+cdnwaf-release-build/

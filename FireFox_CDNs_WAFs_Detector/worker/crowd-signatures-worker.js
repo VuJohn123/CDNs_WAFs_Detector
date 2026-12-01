@@ -4,12 +4,50 @@
 
 const MAX_PER_PROVIDER = 500;
 const MAX_NOTE_LENGTH  = 300;
+// Hard cap on the accepted POST body. A report is tiny (a provider id, a few
+// short notes, a domain); anything larger is abuse, so reject before parsing.
+const MAX_BODY_BYTES   = 4096;
+// Best-effort per-IP rate limit for POST /report. State is per-isolate (each
+// Cloudflare isolate keeps its own Map), so this is a speed bump against casual
+// flooding, not a global quota — a determined attacker rotating isolates can
+// still get through. For a hard guarantee, front the Worker with a real limiter
+// (e.g. Cloudflare Rate Limiting / a Durable Object).
+const RATE_LIMIT       = 30;       // reports allowed per window per IP
+const RATE_WINDOW_MS   = 60000;    // 1 minute
+const rateBuckets      = new Map(); // ip -> { count, resetAt }
+
+function rateLimited(ip) {
+  const now = Date.now();
+  let b = rateBuckets.get(ip);
+  if (!b || now >= b.resetAt) { b = { count: 0, resetAt: now + RATE_WINDOW_MS }; rateBuckets.set(ip, b); }
+  b.count++;
+  // Opportunistic cleanup so the map can't grow without bound.
+  if (rateBuckets.size > 10000) {
+    for (const [k, v] of rateBuckets) if (now >= v.resetAt) rateBuckets.delete(k);
+  }
+  return b.count > RATE_LIMIT;
+}
+
+// Constant-time string comparison for the auth token, so a wrong token can't
+// be recovered byte-by-byte via response-timing differences. Length differences
+// are folded into the accumulator and the loop always runs the full max length.
+function timingSafeEqual(a, b) {
+  const sa = String(a), sb = String(b);
+  const len = Math.max(sa.length, sb.length);
+  let diff = sa.length ^ sb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (sa.charCodeAt(i) || 0) ^ (sb.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
 
 function withCors(resp) {
   const h = new Headers(resp.headers);
   h.set('Access-Control-Allow-Origin', '*');
   h.set('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
   h.set('Access-Control-Allow-Headers', 'Content-Type');
+  // Reports and the dashboard are sensitive; never let a shared cache keep them.
+  h.set('Cache-Control', 'no-store');
   return new Response(resp.body, { status: resp.status, headers: h });
 }
 const json = (data, status = 200) =>
@@ -17,7 +55,7 @@ const json = (data, status = 200) =>
     status, headers: { 'Content-Type': 'application/json' }
   }));
 const html = (body, status = 200) =>
-  new Response(body, { status, headers: { 'Content-Type': 'text/html;charset=UTF-8' } });
+  new Response(body, { status, headers: { 'Content-Type': 'text/html;charset=UTF-8', 'Cache-Control': 'no-store' } });
 
 function escHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -33,7 +71,11 @@ function checkAuth(request, env) {
   if (!env || !env.AUTH_TOKEN) return true;
   const url = new URL(request.url);
   const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
-  return bearer === env.AUTH_TOKEN || url.searchParams.get('token') === env.AUTH_TOKEN;
+  const queryTok = url.searchParams.get('token') || '';
+  // Constant-time compare; never short-circuit on the first mismatching byte.
+  const okBearer = timingSafeEqual(bearer, env.AUTH_TOKEN);
+  const okQuery  = timingSafeEqual(queryTok, env.AUTH_TOKEN);
+  return okBearer || okQuery;
 }
 
 function buildDashboard(data) {
@@ -132,8 +174,22 @@ export default {
     }
 
     if (request.method === 'POST' && url.pathname === '/report') {
+      // Reject oversized bodies up front (Content-Length is a fast pre-check;
+      // the post-read length check below catches a missing/lying header).
+      const declared = Number(request.headers.get('Content-Length') || 0);
+      if (declared > MAX_BODY_BYTES) return json({ error: 'Payload too large' }, 413);
+
+      // Per-IP rate limit (best-effort; see rateLimited() notes).
+      const ip = request.headers.get('CF-Connecting-IP') ||
+                 request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() || 'unknown';
+      if (rateLimited(ip)) return json({ error: 'Rate limit exceeded' }, 429);
+
       let body;
-      try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+      try {
+        const text = await request.text();
+        if (text.length > MAX_BODY_BYTES) return json({ error: 'Payload too large' }, 413);
+        body = JSON.parse(text);
+      } catch { return json({ error: 'Invalid JSON' }, 400); }
       const providerId = String(body.providerId || '').slice(0, 40).replace(/[^a-z0-9_-]/gi, '');
       if (!providerId) return json({ error: 'Missing providerId' }, 400);
       const notes = [

@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install (zero deps)
+        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+
+      - name: Version single-source check
+        run: npm run version:check
+
+      - name: Syntax check (node --check every shipped .js)
+        run: npm run check
+
+      - name: Test suite
+        run: npm test
