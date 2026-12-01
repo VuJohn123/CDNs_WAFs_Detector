@@ -25,8 +25,10 @@ self.CDN_PROVIDERS.push({
     'x-datadome',
     'x-datadome-botfamily',
     'x-datadome-botname',
+    'x-datadome-cid',
     'x-datadome-clientid',
     'x-datadome-isbot',
+    'x-datadome-timer',
     'x-dd-b',
   ],
   ipConfig: null, // DataDome does not publish machine-readable IP ranges (deployed inline, not as a proxy network)
@@ -49,8 +51,10 @@ self.CDN_PROVIDERS.push({
     else if (res.headers.has('x-datadome'))    s.xDataDome = true;
 
     // X-DataDome-* family only appears on block/challenge responses
+    // (x-datadome-cid / -timer are additional namespaced members of this family)
     if (res.headers.has('x-datadome-botname') || res.headers.has('x-datadome-botfamily') ||
-        res.headers.has('x-datadome-isbot')   || res.headers.has('x-datadome-clientid'))
+        res.headers.has('x-datadome-isbot')   || res.headers.has('x-datadome-clientid') ||
+        res.headers.has('x-datadome-cid')     || res.headers.has('x-datadome-timer'))
       s.xDataDomeBotHeaders = true;
 
     if (res.headers.has('x-dd-b')) s.xDdB = true;

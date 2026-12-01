@@ -23,6 +23,19 @@ function escHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
+// Optional auth. If the Worker is deployed with an AUTH_TOKEN secret, every
+// route (dashboard, /reports, /report) requires it — supplied either as
+// `Authorization: Bearer <token>` (what the extension sends) or `?token=`
+// (handy for opening the dashboard in a browser). When AUTH_TOKEN is unset the
+// Worker behaves exactly as before, so existing deployments keep working; set
+// the secret to stop the dashboard from publicly listing reported domains.
+function checkAuth(request, env) {
+  if (!env || !env.AUTH_TOKEN) return true;
+  const url = new URL(request.url);
+  const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  return bearer === env.AUTH_TOKEN || url.searchParams.get('token') === env.AUTH_TOKEN;
+}
+
 function buildDashboard(data) {
   const providers = Object.keys(data).sort();
   const totalReports = Object.values(data).reduce((s, v) => s + v.length, 0);
@@ -85,7 +98,7 @@ function buildDashboard(data) {
 <body>
 <h1>CDN/WAF Detector — Crowd Reports</h1>
 <div class="meta">Signal submissions from opted-in extension installs — each includes a provider ID, a header/note, and (as of v9.5.9) the domain it was seen on, so you can tell whether a header is corroborated across many unrelated sites (real provider signal) or only ever seen on one (probably that site's own header, not this provider's).<br>
-Endpoint: <code>POST /report</code> · Review: <code>GET /reports?provider=ID</code> · Add auth before making this public — this now stores domains, which is more sensitive than the header-only data this dashboard held before.</div>
+Endpoint: <code>POST /report</code> · Review: <code>GET /reports?provider=ID</code> · This stores domains, which is sensitive — set an <code>AUTH_TOKEN</code> Worker secret to require <code>Authorization: Bearer &lt;token&gt;</code> (or <code>?token=</code>) on every route. With no token set the dashboard is public, as before.</div>
 <div class="stats">
   <div class="stat"><div class="stat-n">${providers.length}</div><div class="stat-l">Providers with reports</div></div>
   <div class="stat"><div class="stat-n">${totalReports}</div><div class="stat-l">Total submissions</div></div>
@@ -98,6 +111,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === 'OPTIONS') return withCors(new Response(null, { status: 204 }));
+
+    // Auth gate (after OPTIONS so CORS preflight always succeeds). No-op unless
+    // the Worker defines an AUTH_TOKEN secret.
+    if (!checkAuth(request, env)) return json({ error: 'Unauthorized' }, 401);
 
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/dashboard')) {
       try {

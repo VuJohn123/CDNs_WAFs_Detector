@@ -62,7 +62,17 @@ importScripts(
   'render.js',
   'railway.js',
   'denodeploy.js',
-  'heroku.js'
+  'heroku.js',
+  // v9.5.20 new providers
+  'litespeed.js',
+  'azion.js',
+  'kasada.js',
+  'volcengine.js',
+  'globalcdn.js',
+  'cncdn.js',
+  'netacea.js',
+  'safeline.js',
+  'botweak.js'
 );
 
 // ── Constants ─────────────────────────────────────────────────
@@ -75,7 +85,7 @@ const PROBE_CONCURRENCY = 8; // bumped from 6 — all probes hit the same origin
 
 // Bump this whenever scoring/signal logic changes meaningfully, so existing
 // cache entries (which may reflect outdated logic) are invalidated automatically.
-const ENGINE_VERSION = 2;
+const ENGINE_VERSION = 3;
 
 // #7 (reliability upgrade): one-time cleanup of storage.local keys left
 // behind by features removed in the v9.5.0 decluttering pass (adaptive
@@ -357,6 +367,15 @@ function isIPv6(s) {
 }
 function isIPLiteral(s) {
   return isIPv4(s) || isIPv6(s);
+}
+
+// Defense-in-depth: the popup validates input before sending, but the scan
+// port / onMessage handlers pass msg.domain straight into performScan(), which
+// builds fetch() URLs from it. Re-validate here so a malformed/hostile target
+// (e.g. containing a path, "@", or scheme) can never reach the network layer.
+function isValidScanDomain(d) {
+  return typeof d === 'string' && d.length > 1 && d.length < 256 &&
+    /^[a-z0-9][a-z0-9.\-]*\.[a-z]{2,}$/i.test(d);
 }
 
 // ── Reverse DNS (PTR) via DoH ─────────────────────────────────
@@ -776,8 +795,9 @@ function computeBreakdown(provider, signals, baseScore) {
 // surface has no access to the peer certificate, so crt.sh is the only
 // honest no-cost source here.
 const COMMON_LEAK_SUBDOMAINS = [
-  'direct', 'origin', 'origin-www', 'old', 'dev', 'staging', 'ftp', 'mail',
-  'cpanel', 'webdisk', 'autodiscover', 'server', 'host', 'backend', 'api-origin',
+  'direct', 'origin', 'origin-www', 'www-origin', 'old', 'dev', 'staging',
+  'ftp', 'mail', 'cpanel', 'webdisk', 'autodiscover', 'server', 'host',
+  'backend', 'api-origin', 'nocdn', 'bypass', 'secure-origin', 'app-origin',
 ];
 async function crtShSubdomains(domain) {
   try {
@@ -805,8 +825,13 @@ async function checkOriginLeak(domain, knownProviderRanges) {
   const findings = [];
   await runPooled([...candidates], PROBE_CONCURRENCY, async sub => {
     try {
-      const d = await doh(sub, 'A');
-      const ips = (d?.Answer || []).filter(r => r.type === 1).map(r => r.data.trim());
+      // Check both A and AAAA — a leak that exists only on IPv6 was
+      // previously invisible here, since only A records were queried.
+      const [dA, dAAAA] = await Promise.all([doh(sub, 'A'), doh(sub, 'AAAA')]);
+      const ips = [
+        ...(dA?.Answer || []).filter(r => r.type === 1).map(r => r.data.trim()),
+        ...(dAAAA?.Answer || []).filter(r => r.type === 28).map(r => r.data.trim()),
+      ];
       for (const ip of ips) {
         const behindKnownCdn = knownProviderRanges.some(({ v4, v6 }) => ipMatches(ip, v4, v6));
         if (!behindKnownCdn) findings.push({ host: sub, ip });
@@ -867,6 +892,12 @@ async function runPooled(items, limit, worker) {
 
 // ── Main scan ─────────────────────────────────────────────────
 async function performScan(domain, progress) {
+  // Reject anything that isn't a bare domain or IP literal before any network
+  // use (see isValidScanDomain) — the popup already guards this, but the port
+  // and onMessage paths do not, so enforce it at the engine boundary too.
+  if (!isIPLiteral(domain) && !isValidScanDomain(domain)) {
+    throw new Error('Invalid target — enter a domain (example.com) or IP (1.2.3.4)');
+  }
   await rangesReady;
   const providers = self.CDN_PROVIDERS || [];
   const allSig    = Object.fromEntries(providers.map(p => {
@@ -1174,6 +1205,10 @@ async function performScan(domain, progress) {
 
   // ── B2: Firefox TLS intel (if ambient listener captured it) ───
   const tlsIntel = tlsIntelByRequestId.get(`https://${domain}/`) || null;
+  // Consume the entry so the map doesn't grow unbounded (one key per URL
+  // visited) and so per-request cert metadata isn't retained longer than the
+  // scan that actually uses it.
+  tlsIntelByRequestId.delete(`https://${domain}/`);
 
   // ── Migration-conflict detection (improvement #15) ─────────
   // Fires when two or more non-overlapping providers are both detected at
@@ -1265,17 +1300,25 @@ async function fetchProviderCves(providerName) {
 // don't recognize", which is the minimum needed to spot new signatures.
 const SETTINGS_KEY = 'app_settings';
 const DEFAULT_SETTINGS = {
-  // Crowd reporting defaults to ON, pointed at the already-deployed Worker.
+  // Crowd reporting defaults to OFF — it sends the scanned domain off-device,
+  // which is a real privacy trade-off, so it must be an explicit opt-in.
   // Note: the endpoint must include the /report path — maybeSubmitCrowdReport()
   // POSTs directly to whatever this string is, with no path appended, and the
   // Worker only accepts POST on /report (POST to / falls through to its 404).
-  theme: 'system', crowdReportEnabled: true,
+  theme: 'system', crowdReportEnabled: false,
   crowdReportEndpoint: 'https://cdnwaf-crowd-signatures.minhvutanlaphanoi.workers.dev/report',
+  // Optional bearer token, only needed if the deployed Worker sets AUTH_TOKEN.
+  crowdReportToken: '',
   watchlistIntervalMin: 360, ambientModeEnabled: false,
   // D3: optional third-party threat-intel API keys (stored locally, never transmitted except to their respective APIs)
   shodanApiKey: '', censysApiId: '', censysApiSecret: '',
 };
+// In-memory mirror of settings. The ambient header listener calls getSettings()
+// on every main-frame response; without this it would hit chrome.storage.local
+// on every navigation. Invalidated on setSettings() (the only writer in the SW).
+let _settingsCache = null;
 async function getSettings() {
+  if (_settingsCache) return _settingsCache;
   try {
     const { [SETTINGS_KEY]: s } = await chrome.storage.local.get(SETTINGS_KEY);
     const merged = { ...DEFAULT_SETTINGS, ...(s || {}) };
@@ -1286,12 +1329,14 @@ async function getSettings() {
       const cleaned = merged.crowdReportEndpoint.trim().replace(/\/+$/, '');
       merged.crowdReportEndpoint = /\/report$/i.test(cleaned) ? cleaned : `${cleaned}/report`;
     }
+    _settingsCache = merged;
     return merged;
   } catch { return DEFAULT_SETTINGS; }
 }
 async function setSettings(patch) {
   const next = { ...(await getSettings()), ...patch };
   try { await chrome.storage.local.set({ [SETTINGS_KEY]: next }); } catch {}
+  _settingsCache = next;
   return next;
 }
 async function maybeSubmitCrowdReport(providerId, unknownHeaderNames, domain) {
@@ -1299,9 +1344,11 @@ async function maybeSubmitCrowdReport(providerId, unknownHeaderNames, domain) {
   const settings = await getSettings();
   if (!settings.crowdReportEnabled || !settings.crowdReportEndpoint) return;
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (settings.crowdReportToken) headers['Authorization'] = `Bearer ${settings.crowdReportToken}`;
     await fetchT(settings.crowdReportEndpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       // domain is included deliberately (as of v9.5.9) so a report saying
       // "saw header X on Cloudflare" can be cross-checked against other
       // reports of the same header on *different* domains — a header
@@ -1342,7 +1389,9 @@ async function fetchCrowdReports(providerId) {
   if (!settings.crowdReportEndpoint) return [];
   try {
     const base = crowdReportsBaseUrl(settings.crowdReportEndpoint);
-    const res  = await fetchWithRetry(`${base}/reports?provider=${encodeURIComponent(providerId)}`, {}, 6000);
+    const headers = {};
+    if (settings.crowdReportToken) headers['Authorization'] = `Bearer ${settings.crowdReportToken}`;
+    const res  = await fetchWithRetry(`${base}/reports?provider=${encodeURIComponent(providerId)}`, { headers }, 6000);
     if (!res.ok) return [];
     const reports = await res.json();
     const list = Array.isArray(reports) ? reports : [];
@@ -1407,7 +1456,8 @@ async function runDiagnostics() {
     if (settings.crowdReportEnabled && settings.crowdReportEndpoint) {
       const base = crowdReportsBaseUrl(settings.crowdReportEndpoint);
       const start = Date.now();
-      const res = await fetchT(base, {}, 8000);
+      const headers = settings.crowdReportToken ? { Authorization: `Bearer ${settings.crowdReportToken}` } : {};
+      const res = await fetchT(base, { headers }, 8000);
       results.push({ name: 'Crowd-report Worker', ok: res.ok, detail: res.ok ? `HTTP ${res.status}, ${Date.now() - start}ms` : `HTTP ${res.status}` });
     } else {
       results.push({ name: 'Crowd-report Worker', ok: true, detail: 'Skipped — reporting is off' });
@@ -1444,6 +1494,15 @@ const STANDARD_HTTP_HEADERS = new Set([
   'nel','report-to','alt-svc','via','x-cache','x-powered-by','x-request-id','x-correlation-id',
   'x-cache-hits','pragma','warning','upgrade','x-dns-prefetch-control','server-timing',
   'x-robots-tag','x-frame-options','x-ua-compatible','origin-trial','clear-site-data',
+  // v9.5.20: common non-provider headers seen frequently in crowd reports —
+  // filtered here so they don't generate redundant "unrecognized header"
+  // report suggestions. None of these identify a CDN/WAF/edge provider.
+  'priority','reporting-endpoints','speculation-rules','document-policy',
+  'accept-ch','p3p','keep-alive','content-md5','x-client-ip','x-download-options',
+  'charset','cross-origin-opener-policy-report-only','cross-origin-embedder-policy-report-only',
+  'cross-origin-resource-policy-report-only','permissions-policy-report-only',
+  'x-permitted-cross-domain-policies','x-ws-request-id','x-xss-protection','x-runtime',
+  'x-reserved','x-served-by','x-timer','x-varnish','surrogate-control','surrogate-key',
 ]);
 // Built once at module load by scanning every provider's known signal
 // sources — cheap, and providers rarely change their header lists at runtime.
@@ -1626,6 +1685,13 @@ try {
               certSha256: info.certificates?.[0]?.fingerprint?.sha256 || null,
               ech: !!info.usedEch, weaknessReasons: info.weaknessReasons || [],
             });
+            // Hard cap so a long-lived browser session can't accumulate an
+            // unbounded map of per-URL TLS metadata (Map keeps insertion order,
+            // so the oldest key is the first one).
+            if (tlsIntelByRequestId.size > 500) {
+              const oldest = tlsIntelByRequestId.keys().next().value;
+              tlsIntelByRequestId.delete(oldest);
+            }
           }
         } catch {}
         return {};
@@ -1777,7 +1843,16 @@ const ANYCAST_RESOLVERS = [
 // from anycast/geo-routing comparison. OpenDNS FamilyShield resolves
 // blocked domains to a fixed sinkhole IP rather than NXDOMAIN, which is
 // itself a useful, distinct signal from "resolution failed."
-const FILTERING_RESOLVER = { name: 'OpenDNS FamilyShield', url: 'https://doh.familyshield.opendns.com/dns-query' };
+// FILTERING_RESOLVERS tried in order — if the first doesn't respond (even
+// after dohAlt's own retries), fall back to the next before giving up
+// entirely. Both are independently documented, real DoH endpoints for
+// content-filtering DNS services (verified via each provider's own docs
+// and independent third-party DoH-resolver lists, not guessed at).
+const FILTERING_RESOLVERS = [
+  { name: 'OpenDNS FamilyShield', url: 'https://doh.familyshield.opendns.com/dns-query' },
+  { name: 'CleanBrowsing (Family filter)', url: 'https://family-filter-dns.cleanbrowsing.org/dns-query' },
+];
+const FILTERING_RESOLVER = FILTERING_RESOLVERS[0]; // kept for any other reference to the old single-resolver name
 // Known-at-time-of-writing OpenDNS FamilyShield block-page IPs. IMPORTANT —
 // verified via research (real nslookup examples from OpenDNS/Cisco support
 // threads) that this list is NOT guaranteed stable over time, and that
@@ -1793,21 +1868,26 @@ const FILTERING_RESOLVER = { name: 'OpenDNS FamilyShield', url: 'https://doh.fam
 const OPENDNS_SINKHOLE_IPS_LAST_VERIFIED = '2026-07'; // bump when re-checked
 const OPENDNS_SINKHOLE_IPS = new Set(['146.112.61.104', '146.112.61.105', '146.112.61.106', '146.112.61.107', '146.112.61.108', '146.112.61.110']);
 
-async function dohAlt(resolverUrl, domain) {
-  try {
-    const res = await fetchT(
-      `${resolverUrl}?name=${encodeURIComponent(domain)}&type=A`,
-      { headers: { Accept: 'application/dns-json' } }, 5000
-    );
-    if (!res.ok) return { ips: [], ad: false, status: res.status, ok: false };
-    const j = await res.json();
-    return {
-      ips: (j.Answer || []).filter(r => r.type === 1).map(r => r.data.trim()),
-      ad: j.AD === true, // #3: DNSSEC Authenticated Data flag, already in every DoH response
-      status: j.Status,  // 0 = NOERROR, 3 = NXDOMAIN (RFC 8484 status codes)
-      ok: true,
-    };
-  } catch { return { ips: [], ad: false, status: null, ok: false, error: true }; }
+async function dohAlt(resolverUrl, domain, retries = 2) {
+  const url = `${resolverUrl}?name=${encodeURIComponent(domain)}&type=A`;
+  let lastErr;
+  for (let attempt = 0; attempt < retries; attempt++) {
+    try {
+      const res = await fetchT(url, { headers: { Accept: 'application/dns-json' } }, 6000);
+      if (!res.ok) { lastErr = new Error(`HTTP ${res.status}`); continue; }
+      const j = await res.json();
+      return {
+        ips: (j.Answer || []).filter(r => r.type === 1).map(r => r.data.trim()),
+        ad: j.AD === true, // #3: DNSSEC Authenticated Data flag, already in every DoH response
+        status: j.Status,  // 0 = NOERROR, 3 = NXDOMAIN (RFC 8484 status codes)
+        ok: true,
+      };
+    } catch (e) {
+      lastErr = e;
+      if (attempt < retries - 1) await new Promise(r => setTimeout(r, 400));
+    }
+  }
+  return { ips: [], ad: false, status: null, ok: false, error: true, errorDetail: lastErr?.message || 'unreachable' };
 }
 
 async function anyCastMap(domain) {
@@ -1866,16 +1946,36 @@ async function checkDnsBlocking(domain) {
   }
 
   try {
-    const [neutral, filtered] = await Promise.all([
-      dohAlt('https://cloudflare-dns.com/dns-query', domain),
-      dohAlt(FILTERING_RESOLVER.url, domain),
-    ]);
-    if (!neutral.ok || !filtered.ok) {
-      return { checked: false, reason: 'One or both resolvers did not respond' };
+    const neutral = await dohAlt('https://cloudflare-dns.com/dns-query', domain);
+    if (!neutral.ok) {
+      return { checked: false, reason: `Cloudflare (${neutral.errorDetail || 'no response'}) did not respond after retrying.` };
     }
+
+    // Try each filtering resolver in turn — if the first doesn't respond,
+    // fall back to the next rather than failing the whole check. This is
+    // the direct fix for "resolvers did not respond": previously there
+    // was exactly one filtering resolver and no fallback at all, so any
+    // transient issue with that one third-party service failed the
+    // entire check with no recourse.
+    let filtered = null, usedResolver = null;
+    const failedAttempts = [];
+    for (const resolver of FILTERING_RESOLVERS) {
+      const attempt = await dohAlt(resolver.url, domain);
+      if (attempt.ok) { filtered = attempt; usedResolver = resolver; break; }
+      failedAttempts.push(`${resolver.name} (${attempt.errorDetail || 'no response'})`);
+    }
+    if (!filtered) {
+      return { checked: false, reason: `Cloudflare responded, but every filtering resolver did not: ${failedAttempts.join(', ')}.` };
+    }
+
     const neutralResolved  = neutral.status === 0 && neutral.ips.length > 0;
     const filteredResolved = filtered.status === 0 && filtered.ips.length > 0;
-    const filteredIsSinkhole = filtered.ips.some(ip => OPENDNS_SINKHOLE_IPS.has(ip));
+    // The known-sinkhole IP list is specifically OpenDNS FamilyShield's —
+    // it isn't verified to apply to CleanBrowsing's different block-page
+    // infrastructure, so only check it when OpenDNS is the one that
+    // actually answered, not whichever resolver happened to respond.
+    const filteredIsSinkhole = usedResolver === FILTERING_RESOLVERS[0]
+      && filtered.ips.some(ip => OPENDNS_SINKHOLE_IPS.has(ip));
 
     let result;
     if (neutralResolved && !filteredResolved) {
@@ -1886,7 +1986,7 @@ async function checkDnsBlocking(domain) {
       // the filtering service currently uses internally.
       result = {
         checked: true, blocked: true, basis: 'nxdomain-mismatch', confidence: 'medium-high',
-        detail: `${FILTERING_RESOLVER.name} failed to resolve this domain while a neutral resolver succeeded normally — likely a policy-based DNS block.`,
+        detail: `${usedResolver.name} failed to resolve this domain while a neutral resolver succeeded normally — likely a policy-based DNS block.`,
       };
     } else if (neutralResolved && filteredResolved && filteredIsSinkhole) {
       // SECONDARY corroborating signal only. Research into real-world
@@ -1895,7 +1995,7 @@ async function checkDnsBlocking(domain) {
       // presented as a weaker, explicitly-caveated hint, not a certainty.
       result = {
         checked: true, blocked: true, basis: 'sinkhole-ip-match', confidence: 'low-medium',
-        detail: `${FILTERING_RESOLVER.name} returned an IP (${filtered.ips.join(', ')}) matching a known block-page address as of ${OPENDNS_SINKHOLE_IPS_LAST_VERIFIED} — possible policy block, but this IP list can go stale and isn't a guaranteed match.`,
+        detail: `${usedResolver.name} returned an IP (${filtered.ips.join(', ')}) matching a known block-page address as of ${OPENDNS_SINKHOLE_IPS_LAST_VERIFIED} — possible policy block, but this IP list can go stale and isn't a guaranteed match.`,
       };
     } else {
       result = { checked: true, blocked: false, detail: 'No DNS-policy blocking detected between a neutral resolver and a filtering resolver.' };
@@ -2342,7 +2442,9 @@ chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
         // GET the dashboard root rather than POSTing a real report — this
         // confirms the Worker is deployed and reachable without writing
         // any test data into real report storage.
-        const res = await fetchT(base || endpoint, {}, 8000);
+        const { crowdReportToken } = await getSettings();
+        const headers = crowdReportToken ? { Authorization: `Bearer ${crowdReportToken}` } : {};
+        const res = await fetchT(base || endpoint, { headers }, 8000);
         const ms = Date.now() - start;
         if (res.ok) {
           sendResponse({ ok: true, message: `Reachable — HTTP ${res.status} in ${ms}ms.` });
@@ -2727,9 +2829,20 @@ function persistTabResultsByDomain() {
   chrome.storage.session.set({ tabResultsByDomain: Object.fromEntries(_tabResultsByDomain) }).catch(() => {});
 }
 
+// Common two-label public suffixes — without these, apexOf("a.example.co.uk")
+// would wrongly return "co.uk" and mis-group multi-tab correlation.
+const MULTI_PART_SUFFIXES = new Set([
+  'co.uk','org.uk','gov.uk','ac.uk','me.uk','com.au','net.au','org.au',
+  'co.nz','co.jp','co.kr','co.in','com.br','com.cn','com.vn','com.my',
+  'co.za','com.sg','com.hk','com.tw','co.id','com.ph','com.tr','com.ua',
+  'co.il','com.mx','com.ar','com.co','com.pe','co.th',
+]);
 function apexOf(domain) {
   const parts = domain.split('.');
-  return parts.length > 2 ? parts.slice(-2).join('.') : domain;
+  if (parts.length <= 2) return domain;
+  const last2 = parts.slice(-2).join('.');
+  if (MULTI_PART_SUFFIXES.has(last2) && parts.length >= 3) return parts.slice(-3).join('.');
+  return last2;
 }
 
 async function recordTabResult(tabId, domain, result) {

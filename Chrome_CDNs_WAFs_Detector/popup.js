@@ -594,6 +594,184 @@ const PROVIDER_UI = {
   ]},
 };
 
+// ── v9.5.20: UI registration for the new providers ─────────────
+// The provider modules (litespeed/azion/kasada/volcengine/globalcdn/cncdn/
+// netacea/safeline/botweak) define the detection logic; this block gives each
+// a PROVIDER_UI entry so the popup can render its signals. The long-tail
+// (globalcdn.js + cncdn.js) share one uniform signal shape — <id>Cname,
+// headerHit, serverHit — so they're registered from a compact table instead
+// of ~64 hand-written blocks. Detailed providers get explicit groups below.
+(function registerV960ProviderUI() {
+  const genericGroups = (id, name) => ([{
+    title: 'Signals',
+    signals: [
+      { key: id + 'Cname', label: 'CNAME → ' + name + ' edge',
+        tip: 'CNAME / hostname matched a ' + name + ' domain (regional / long-tail — capped confidence, unverified spec)' },
+      { key: 'headerHit',  label: name + ' response header present' },
+      { key: 'serverHit',  label: 'Server banner matches ' + name },
+    ],
+  }]);
+
+  // [id, name, color, icon] — must match the ids pushed in globalcdn.js / cncdn.js
+  const GENERIC = [
+    ['edgenext','EdgeNext / ChinaCache','#00a4ff','🌐'],
+    ['cdnetworks','CDNetworks','#0057b8','🌍'],
+    ['huaweicloud','Huawei Cloud CDN','#cf0a2c','📱'],
+    ['ovhcloud','OVHcloud CDN','#123e6d','🐹'],
+    ['stackcdn','StackCDN','#00a3a3','📦'],
+    ['medianova','Medianova','#ff6600','🚀'],
+    ['cachefly','CacheFly','#e30000','✈️'],
+    ['belugacdn','BelugaCDN','#0099cc','🐋'],
+    ['qiniu','Qiniu Cloud','#0066ff','🐧'],
+    ['upyun','UpYun','#ff5500','☁️'],
+    ['wovn','Wovn.io','#6c5ce7','🌐'],
+    ['siteground','SiteGround CDN','#ff6600','🟠'],
+    ['vergecloud','VergeCloud','#00aaff','🌩️'],
+    ['zenlayer','Zenlayer','#e8491d','⚡'],
+    ['melbicom','Melbicom (Swifty)','#c0392b','🌐'],
+    ['statecloud','State Cloud CDN','#2c3e50','🏛️'],
+    ['hinet','HiNet CDN','#e2231a','🇹🇼'],
+    ['swiftserve','SwiftServe CDN','#0077bb','🏎️'],
+    ['aem','Adobe Experience Manager','#e60000','🅰️'],
+    ['bilibili','Bilibili CDN','#fb7299','📺'],
+    ['netease','NetEase Cloud CDN','#c20000','🎵'],
+    ['meituan','Meituan Cloud CDN','#ffd100','🛵'],
+    ['sina','Sina Cloud CDN','#e6162d','📰'],
+    ['21vianet','21Vianet CDN','#0066b3','🔷'],
+    ['ctyun','CTYun CDN','#0a4d8c','☁️'],
+    ['chinamaincloud','China Maincloud CDN','#1e90ff','☁️'],
+    ['baiducdn','Baidu Cloud CDN','#2932e1','🔵'],
+    ['wangsu','Wangsu CDN (ChinaCache)','#e60012','🛰️'],
+    ['baishan','Baishan Cloud','#0052d9','⛰️'],
+    ['jdcloud','JD Cloud CDN','#e1251b','🛒'],
+    ['qax360','360 / QAX CDN','#00a650','🛡️'],
+    ['ucloud','UCloud CDN','#0066ff','☁️'],
+    ['qingcloud','QingCloud CDN','#00b4d8','🟦'],
+    ['kingsoft','Kingsoft Cloud CDN','#e60012','📄'],
+    ['tanyun','Tan14 / SpeedyCloud','#ff6a00','⚡'],
+    ['verycloud','VeryCloud CDN','#00a0e9','🌩️'],
+    ['mmtrix','MmTrix (ChinaNetCenter)','#c8102e','🎯'],
+    ['yunfan','Yunfan (ChinaCache)','#0057b8','🌐'],
+    ['yisuyun','Yisuyun CDN','#1e90ff','🛡️'],
+    ['jiasule','Jiasule (Yunsuo)','#ff4d4f','🔒'],
+    ['sangfor','Sangfor (深信服)','#0066b3','🧱'],
+    ['nsfocus','NSFOCUS WAF','#e4002b','🛡️'],
+    ['yundun','Shanghai Yundun','#00b0f0','☁️'],
+    ['anheng','Anheng WAF (安恒)','#c7000b','🧱'],
+    ['newdefend','NewDefend WAF','#00aaaa','🛡️'],
+    ['wangdi','Wangdi (网堤) WAF','#2f54eb','🧱'],
+    ['jishudun','Jisudun (极数云) WAF','#fa541c','🛡️'],
+    ['cdnsun','CDNSUN / CDN.NET','#0db7c3','🌐'],
+    ['cdnify','CDNIFY','#3b82f6','🌐'],
+    ['cedexis','Cedexis (Citrix)','#00a3e0','📊'],
+    ['centurylink','CenturyLink / Lumen CDN','#00a94f','🌐'],
+    ['cloudxns','CloudXNS','#0e9ae6','☁️'],
+    ['tata','Tata / Bitgravity CDN','#00a4e4','🌐'],
+    ['leaseweb','Leaseweb CDN','#e2001a','🌐'],
+    ['internap','Internap (Voxel) CDN','#0033a0','🌐'],
+    ['oraclecdn','Oracle Dyn / Zenedge CDN','#f80000','🅾️'],
+    ['instart','Instart Logic','#00b3a4','🌐'],
+    ['turbobytes','TurboBytes CDN','#0099ff','🚀'],
+    ['nodecache','NodeCache CDN','#4f46e5','📦'],
+    ['powercdn','PowerCDN','#e11d48','⚡'],
+    ['alipay','Alipay CDN','#1677ff','💰'],
+    ['eleme','Ele.me CDN','#0085ff','🍔'],
+    ['gosun','Gosun CDN','#00a0a0','☀️'],
+  ];
+  for (const [id, name, color, icon] of GENERIC) {
+    PROVIDER_UI[id] = { name, color, icon,
+      productType: 'CDN / edge network (regional / long-tail, CNAME-based — capped)',
+      groups: genericGroups(id, name) };
+  }
+
+  // ── Tier-1 detailed providers ───────────────────────────────
+  PROVIDER_UI.litespeed = { name:'LiteSpeed / QUIC.cloud', color:'#f5a623', icon:'⚡',
+    productType:'CDN / edge cache (LiteSpeed Web ADC + QUIC.cloud)', groups:[
+    { title:'Network', signals:[
+      { key:'litespeedCname', label:'CNAME → *.quic.cloud', tip:'QUIC.cloud is LiteSpeed\'s own edge network'},
+    ]},
+    { title:'Identity Headers', signals:[
+      { key:'xQcCache',        label:'x-qc-cache (QUIC.cloud edge cache)', tip:'Definitive QUIC.cloud signal'},
+      { key:'xQcPop',          label:'x-qc-pop (QUIC.cloud PoP)'},
+      { key:'serverLiteSpeed', label:'Server: LiteSpeed', tip:'Weak alone — common on self-hosted sites'},
+      { key:'xLitespeedCache', label:'x-litespeed-cache (LiteSpeed cache)'},
+      { key:'xLsadcCache',     label:'x-lsadc-cache (LiteSpeed Web ADC)'},
+      { key:'xTurboCharged',   label:'x-turbo-charged-by (Turbo optimization)'},
+    ]},
+  ]};
+  PROVIDER_UI.azion = { name:'Azion', color:'#e8112d', icon:'🟦',
+    productType:'Edge CDN / edge firewall', groups:[
+    { title:'Network', signals:[
+      { key:'azionCname', label:'CNAME → *.azioncdn.net'},
+    ]},
+    { title:'Edge Cache Headers', signals:[
+      { key:'xCacheAzion',       label:'X-Cache HIT/MISS from Azion', tip:'Shared header name — only counts with an Azion token in the value'},
+      { key:'xCacheKey',         label:'X-Cache-Key present'},
+      { key:'xAzionDebugCache',  label:'X-Azion-Debug-Cache present'},
+      { key:'xBelugaCacheStatus',label:'X-Beluga-Cache-Status (Beluga edge)'},
+      { key:'xBelugaNode',       label:'X-Beluga-Node present'},
+    ]},
+  ]};
+  PROVIDER_UI.kasada = { name:'Kasada', color:'#ff2d55', icon:'🧠',
+    productType:'Bot management (inline, not a CDN)', groups:[
+    { title:'Headers', signals:[
+      { key:'xKpsdk', label:'x-kpsdk-* header present', tip:'Kasada-exclusive prefix'},
+    ]},
+    { title:'Content', signals:[
+      { key:'kpsdkScript', label:'Kasada collector script (149e9513-… UUID)'},
+    ]},
+    { title:'Cookies', signals:[
+      { key:'cookies.kpUidz', label:'KP_UIDz clearance cookie'},
+    ]},
+  ]};
+  PROVIDER_UI.volcengine = { name:'Volcengine / ByteDance CDN', color:'#1664ff', icon:'🌊',
+    productType:'CDN (ByteDance / Volcengine, also BytePlus)', groups:[
+    { title:'Network', signals:[
+      { key:'volcCname', label:'CNAME → *.volccdn.com / *.bytecdn.cn'},
+    ]},
+    { title:'Identity Headers', signals:[
+      { key:'xTtTraceTag',       label:'x-tt-trace-tag present', tip:'Reserved ByteDance prefix'},
+      { key:'serverByteNginx',   label:'Server: Byte-nginx'},
+      { key:'xTtLogid',          label:'x-tt-logid present'},
+      { key:'xTtTraceId',        label:'x-tt-trace-id present'},
+      { key:'xBdcdnCacheStatus', label:'x-bdcdn-cache-status present'},
+    ]},
+  ]};
+
+  // ── Bot / WAAP ──────────────────────────────────────────────
+  PROVIDER_UI.netacea = { name:'Netacea', color:'#00c2a8', icon:'🐝',
+    productType:'Bot management (inline, not a CDN)', groups:[
+    { title:'Headers', signals:[
+      { key:'xNetacea',      label:'x-netacea-* header present', tip:'Netacea-exclusive prefix'},
+      { key:'netaceaAction', label:'x-netacea-mitigate / -match / -captcha'},
+    ]},
+    { title:'Cookies', signals:[
+      { key:'cookies.htp', label:'htp / netacea clearance cookie'},
+    ]},
+  ]};
+  PROVIDER_UI.safeline = { name:'SafeLine (Chaitin) WAF', color:'#1677ff', icon:'🧊',
+    productType:'WAF (self-hosted reverse proxy)', groups:[
+    { title:'Headers', signals:[
+      { key:'serverSafeLine', label:'Server: SafeLine / Chaitin'},
+    ]},
+    { title:'Cookies', signals:[
+      { key:'cookies.slChallengeJwt', label:'sl-challenge-jwt challenge cookie'},
+    ]},
+  ]};
+  const weakBot = (id, name, color, icon) => {
+    PROVIDER_UI[id] = { name, color, icon,
+      productType:'WAAP / bot management (inline; unverified client spec)', groups:[
+      { title:'Headers', signals:[
+        { key: id + 'Server', label:'Server banner advertises ' + name,
+          tip:'Fires only on a literal vendor Server banner — no documented client header exists (unverified)' },
+      ]},
+    ]};
+  };
+  weakBot('radware','Radware Bot Manager','#e4002b','🛡️');
+  weakBot('wallarm','Wallarm','#0b5fff','🧱');
+  weakBot('reblaze','Reblaze (Link11)','#00a3a3','🧱');
+})();
+
 
 // ── CF PoP city lookup ────────────────────────────────────────
 const CF_POPS = {
@@ -834,15 +1012,15 @@ function updateProgress(pct, activity) {
 
 // ── Row renderers ─────────────────────────────────────────────
 function boolRow(label, value, tip) {
-  const t = tip ? ` title="${tip}"` : '';
+  const t = tip ? ` title="${escHtml(tip)}"` : '';
   return `<div class="result-row ${value ? 'hit' : 'miss'}"${t}>
-    <span>${label}</span><strong>${value ? '✔' : '✖'}</strong>
+    <span>${escHtml(label)}</span><strong>${value ? '✔' : '✖'}</strong>
   </div>`;
 }
 function infoRow(label, value) {
   if (!value) return '';
-  const safe = String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  return `<div class="result-row info"><span>${label}</span><strong title="${safe}">${safe}</strong></div>`;
+  const safe = escHtml(value);
+  return `<div class="result-row info"><span>${escHtml(label)}</span><strong title="${safe}">${safe}</strong></div>`;
 }
 function sectionHdr(title) {
   return `<div class="section-header">${title}</div>`;
@@ -913,15 +1091,34 @@ function renderOriginLeak(domain) {
   chrome.runtime.sendMessage({ action: 'checkOriginLeak', domain }, res => {
     if (!resultsEl.querySelector('.leak-disclaimer')) return; // user navigated away
     const findings = res?.findings || [];
-    const body = findings.length
-      ? findings.map(f => `<div class="leak-finding"><span class="leak-host">${escHtml(f.host)}</span><br><span class="leak-ip">${escHtml(f.ip)} — not in any known provider's IP range</span></div>`).join('')
+    // Favicon-hash corroboration was always computed on the backend
+    // (checkOriginLeakWithFavicon) but never actually surfaced here —
+    // every finding looked equally uncertain, drowning out the ones with
+    // real evidence behind them. Sort corroborated first, and label
+    // clearly: a bare "resolves outside known ranges" finding for
+    // something like mail./cpanel./autodiscover. is very often a
+    // legitimate third-party service (Google Workspace, a hosting
+    // control panel), not an actual origin leak — favicon match is what
+    // actually raises confidence that it's serving the same site.
+    const sorted = [...findings].sort((a, b) => (b.sameOrigin ? 1 : 0) - (a.sameOrigin ? 1 : 0));
+    const body = sorted.length
+      ? sorted.map(f => {
+          const corroborated = f.sameOrigin === true;
+          const cls = corroborated ? 'leak-finding leak-finding-strong' : 'leak-finding';
+          const badge = corroborated
+            ? '<span class="leak-confidence-strong">✓ Favicon matches main site — high confidence</span>'
+            : (f.faviconHash
+                ? '<span class="leak-confidence-weak">✗ Favicon does not match — likely unrelated service, not an origin leak</span>'
+                : '<span class="leak-confidence-weak">? No favicon to compare — unverified</span>');
+          return `<div class="${cls}"><span class="leak-host">${escHtml(f.host)}</span><br><span class="leak-ip">${escHtml(f.ip)} — not in any known provider's IP range</span><br>${badge}</div>`;
+        }).join('')
       : `<div class="leak-clean">✓ No obvious origin exposure found among ${res?.checkedCount ?? 0} candidate subdomains (${res?.ctSourceCount ?? 0} from Certificate Transparency).</div>`;
     resultsEl.innerHTML = `
       <div class="detail-header">
         <button class="back-btn" id="backBtn">← Back</button>
         <span class="detail-name">Origin Leak Check</span>
       </div>
-      <div class="leak-disclaimer">Best-effort check only — absence of findings doesn't guarantee the origin is hidden, and the reverse: a finding here means a subdomain resolves outside known CDN ranges, not necessarily that it's the true origin.</div>
+      <div class="leak-disclaimer">Best-effort check only — absence of findings doesn't guarantee the origin is hidden. A finding means a subdomain resolves outside known CDN ranges; the favicon-match badge is what actually distinguishes a likely real origin leak from an unrelated third-party service at a similar-looking subdomain.</div>
       ${body}`;
     document.getElementById('backBtn').addEventListener('click', () => {
       if (resultsEl._scan) renderOverview(resultsEl._scan, resultsEl._cached, resultsEl._diff);
@@ -971,7 +1168,6 @@ function renderOverview(result, cached, diff) {
     return;
   }
 
-  const escHtml = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   const order    = Object.keys(PROVIDER_UI);
   const detected = order.filter(id => result.providers[id]?.verdict?.detected === true);
   const undetected = order.filter(id => !detected.includes(id));
@@ -1218,7 +1414,6 @@ function renderOverview(result, cached, diff) {
 // ── IP evidence detail (PTR / RDAP cross-verification) ────────
 function renderIpEvidence(result, ip) {
   const ev = result.ipEvidence?.[ip];
-  const escHtml = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
   const rows = [];
   rows.push(infoRow('IP', ip));
@@ -1716,7 +1911,6 @@ function renderHistory(list) {
     return;
   }
 
-  const escHtml = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   const rows = list.map(e => {
     const date = new Date(e.ts).toLocaleString();
     const names = e.detected.map(id => PROVIDER_UI[id]?.name || id).join(', ') || 'None detected';
@@ -1842,15 +2036,16 @@ function renderSettings(settings) {
         </select>
       </div>
 
-      <div class="settings-section-title">Crowd-sourced signatures (on by default)</div>
+      <div class="settings-section-title">Crowd-sourced signatures (off by default)</div>
       <div class="settings-row">
         <span class="settings-label">Enable reporting
-          <span class="settings-hint">Every scan automatically checks for response headers no provider recognizes yet, and surfaces them as one-click "report this?" buttons in each detected provider's detail view — no need to notice or type anything by hand. Sends a provider ID, the header name or a short note, and the domain it was seen on (as of v9.5.9 — lets reviewers tell a real provider-wide signal from a header that only ever shows up on one site) — never your IP, and nothing beyond the domain itself. On by default, pointed at the maintainer's own deployed Worker; turn this off or point it at your own endpoint (see /worker/README.md) any time below.</span>
+          <span class="settings-hint">Every scan automatically checks for response headers no provider recognizes yet, and surfaces them as one-click "report this?" buttons in each detected provider's detail view — no need to notice or type anything by hand. Sends a provider ID, the header name or a short note, and the domain it was seen on (as of v9.5.9 — lets reviewers tell a real provider-wide signal from a header that only ever shows up on one site) — never your IP, and nothing beyond the domain itself. Off by default — turn it on and point it at your own endpoint (see /worker/README.md), or leave it off.</span>
           <span class="settings-hint" style="color:var(--amber,#f0a020)">⚠ Reporting sends the domain you're viewing to the endpoint above. Turn this off if you don't want that shared, even with the maintainer's own Worker.</span>
         </span>
         <label class="toggle-switch"><input type="checkbox" id="crowdToggle"><span class="slider"></span></label>
       </div>
       <input type="text" id="crowdEndpointInput" class="settings-input" placeholder="https://cdnwaf-crowd-signatures.minhvutanlaphanoi.workers.dev/report">
+      <input type="password" id="crowdTokenInput" class="settings-input" placeholder="Auth token (only if your Worker sets AUTH_TOKEN)" style="margin-top:6px">
       <button class="link-btn" id="testConnectionBtn" style="margin-top:4px">🔌 Test connection</button>
       <div id="testConnectionResult" style="margin-top:2px"></div>
       <button class="link-btn" id="runDiagnosticsBtn" style="margin-top:6px">🩺 Run diagnostics</button>
@@ -1875,7 +2070,7 @@ function renderSettings(settings) {
       <input type="password" id="censysSecretInput" class="settings-input" placeholder="Censys API secret" style="margin-bottom:8px">
 
       <div class="settings-section-title" style="margin-top:16px;opacity:0.7">— About —</div>
-      <div class="breakdown-note">CDN/WAF Detector v${installedVersion} — local scoring; crowd-sourced signature reporting is on by default (see above).<br>
+      <div class="breakdown-note">CDN/WAF Detector v${installedVersion} — local scoring; crowd-sourced signature reporting is off by default (see above).<br>
       Keyboard shortcuts: <strong>Ctrl+Shift+S</strong> open popup · <strong>Ctrl+Shift+D</strong> side panel · <strong>Ctrl+Shift+V</strong> scan clipboard · <strong>j/k</strong> navigate results · <strong>Enter</strong> open detail · <strong>Esc</strong> back.<br>
       Pinned domains and watchlist sync across your Chrome profiles automatically via <code>chrome.storage.sync</code> (same Google account, no server needed).</div>
     </div>`;
@@ -1883,6 +2078,7 @@ function renderSettings(settings) {
   document.getElementById('themeSelect').value = settings.theme || 'system';
   document.getElementById('crowdToggle').checked = !!settings.crowdReportEnabled;
   document.getElementById('crowdEndpointInput').value = settings.crowdReportEndpoint || '';
+  document.getElementById('crowdTokenInput').value = settings.crowdReportToken || '';
   document.getElementById('ambientToggle').checked = !!settings.ambientModeEnabled;
   document.getElementById('watchIntervalSelect').value = String(settings.watchlistIntervalMin || 360);
 
@@ -1902,6 +2098,9 @@ function renderSettings(settings) {
     if (v && !/\/report$/i.test(v)) v += '/report';
     e.target.value = v;
     chrome.runtime.sendMessage({ action: 'setSettings', patch: { crowdReportEndpoint: v } });
+  });
+  document.getElementById('crowdTokenInput').addEventListener('change', e => {
+    chrome.runtime.sendMessage({ action: 'setSettings', patch: { crowdReportToken: e.target.value.trim() } });
   });
   document.getElementById('testConnectionBtn').addEventListener('click', () => {
     const btn = document.getElementById('testConnectionBtn');

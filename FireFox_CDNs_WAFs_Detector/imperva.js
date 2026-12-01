@@ -63,7 +63,7 @@ self.CDN_PROVIDERS.push({
       if (/^\d+-\d+-\d+-\d+\s/.test(iinfo)) s.xIinfoValid = true;
     }
 
-    if (/incapsula/i.test(h('x-cdn')))                             s.xCdnIncapsula        = true;
+    if (/incapsula|imperva/i.test(h('x-cdn')))                     s.xCdnIncapsula        = true;
     if (/incapsula/i.test(h('x-powered-by')))                     s.xPoweredByIncapsula  = true;
     if (res.headers.has('x-cdn-forward'))                          s.xCdnForward          = true;
     if (res.headers.has('x-imforwards'))                           s.xImforwards          = true;

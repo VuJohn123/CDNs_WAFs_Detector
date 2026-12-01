@@ -108,6 +108,8 @@ self.CDN_PROVIDERS.push({
     { re: /\.vercel-dns\.com$/,      signal: 'vercelCname' },
     { re: /\.vercel\.dev$/,          signal: 'vercelCname' },
     { re: /\.now\.sh$/,              signal: 'vercelCname' },
+    { re: /\.zeit\.sh$/,             signal: 'vercelCname' },
+    { re: /\.zeit\.co$/,             signal: 'vercelCname' },
     { re: /cname\.vercel-dns\.com$/, signal: 'vercelCname' },
   ],
   ptrPatterns: [

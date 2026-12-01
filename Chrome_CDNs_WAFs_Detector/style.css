@@ -732,6 +732,9 @@ body.sidepanel-mode .checks-list { max-height: none; }
 }
 .leak-finding .leak-host { font-weight: 600; color: var(--red); }
 .leak-finding .leak-ip   { font-family: var(--mono); color: var(--text-dim); font-size: 10px; }
+.leak-finding-strong { background: rgba(229,72,77,0.08); border-radius: var(--radius-sm); padding-left: 6px; padding-right: 6px; }
+.leak-confidence-strong { font-size: 9.5px; color: var(--red); font-weight: 600; }
+.leak-confidence-weak   { font-size: 9.5px; color: var(--text-faint); font-style: italic; }
 .leak-clean { color: var(--green); font-size: 11.5px; padding: 6px 0; }
 .leak-disclaimer { font-size: 10px; color: var(--text-faint); font-style: italic; padding: 4px 0 8px; }
 

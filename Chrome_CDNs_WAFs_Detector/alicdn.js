@@ -16,6 +16,7 @@ self.CDN_PROVIDERS.push({
   id: 'alicdn', name: 'Alibaba Cloud CDN', color: '#ff6a00', icon: '🅰',
 
   knownHeaders: [
+    'ali-swift-global-savetime',
     'x-swift-cachetime',
     'x-swift-savetime',
   ],
@@ -33,7 +34,9 @@ self.CDN_PROVIDERS.push({
     const hR = n => res.headers.get(n) || '';
 
     // X-Swift-SaveTime / X-Swift-CacheTime — exclusive to Alibaba Cloud CDN's Swift layer
+    // (ali-swift-global-savetime is the global-acceleration variant of the same family)
     if (res.headers.has('x-swift-savetime'))  s.xSwiftSaveTime  = true;
+    if (res.headers.has('ali-swift-global-savetime')) s.xSwiftSaveTime = true;
     if (res.headers.has('x-swift-cachetime')) s.xSwiftCacheTime = true;
 
     // X-Cache only counted alongside a Swift-specific header (shared header name otherwise)
