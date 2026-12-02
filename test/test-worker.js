@@ -20,7 +20,7 @@ function check(cond, msg) { if (cond) pass++; else failures.push(msg); }
 // ── load worker, exposing its internals + default export ─────
 const instrumented = SRC
   .replace('export default {', 'globalThis.__worker = {')
-  + '\n;globalThis.__internals = { timingSafeEqual, rateLimited, checkAuth, MAX_BODY_BYTES };';
+  + '\n;globalThis.__internals = { timingSafeEqual, rateLimited, ipOf, checkAuth, MAX_BODY_BYTES, RATE_LIMIT, _dashboardCache };';
 // Provide the Web globals the module expects (Node 18+ has them natively).
 (0, eval)(instrumented);
 const worker = globalThis.__worker;
@@ -195,6 +195,44 @@ async function call(method, url, env, opts) {
     const html = await res.text();
     check(html.includes('good'), 'dashboard still shows the good provider');
     check(!/Error:/.test(html), 'dashboard does not leak internal error text');
+  }
+
+  // ── DoS hardening: rate limit covers GET, dashboard is cached ──
+  {
+    // Rate limit now applies to the (amplifying) dashboard GET, not just POST.
+    const env = makeEnv();
+    const flood = (n) => Promise.all(
+      Array.from({ length: n }, () =>
+        worker.fetch(new Request('http://x/', { headers: { 'CF-Connecting-IP': '192.0.2.66' } }), env))
+    );
+    const first = await flood(I.RATE_LIMIT);            // up to the cap: allowed
+    check(first.every(r => r.status === 200), 'GET / within limit => 200');
+    const over = await worker.fetch(new Request('http://x/', { headers: { 'CF-Connecting-IP': '192.0.2.66' } }), env);
+    check(over.status === 429, 'GET / over the per-IP limit => 429');
+  }
+  {
+    // The dashboard render is cached per-isolate: a burst collapses to ONE KV
+    // list() + N reads, not one per request.
+    let listCalls = 0;
+    const m = new Map();
+    m.set('provider:cloudflare', JSON.stringify([{ notes: ['x'], domain: 'a.com' }]));
+    const env = { REPORTS: {
+      async list() { listCalls++; return { keys: [...m.keys()].map(name => ({ name })) }; },
+      async get(k) { return m.has(k) ? m.get(k) : null; },
+      async put(k, v) { m.set(k, v); },
+    } };
+    const ip = '192.0.2.77';
+    const hit = () => worker.fetch(new Request('http://x/', { headers: { 'CF-Connecting-IP': ip } }), env);
+    await hit(); await hit(); await hit();
+    check(listCalls === 1, 'dashboard burst triggers only ONE KV list() (cached)');
+  }
+  {
+    // ipOf prefers the trustworthy CF-Connecting-IP over X-Forwarded-For.
+    check(I.ipOf(new Request('http://x/', { headers: { 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-For': '9.9.9.9' } })) === '1.2.3.4',
+      'ipOf prefers CF-Connecting-IP');
+    check(I.ipOf(new Request('http://x/', { headers: { 'X-Forwarded-For': '9.9.9.9, 8.8.8.8' } })) === '9.9.9.9',
+      'ipOf falls back to first X-Forwarded-For');
+    check(I.ipOf(new Request('http://x/')) === 'unknown', 'ipOf => unknown when no header');
   }
 
   // ── report ─────────────────────────────────────────────────

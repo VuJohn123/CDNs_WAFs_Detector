@@ -546,3 +546,24 @@ Corrected the now-inaccurate comments in `background.js` and `popup.js` that tol
 Added 11 assertions to `test/test-background.js` (now 42): read-back makes **no** network call when disabled and does call `/reports` when enabled; writes return the correct `{sent,reason}` for disabled / ok / http-429 / network-error / empty-notes. `grabFunction` now preserves a leading `async`.
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.23.
+
+## v9.5.24 — crowd Worker: DoS hardening for the open (no-auth) default
+
+No detection changes. The Worker's default mode (AUTH_TOKEN unset) is open, so it must resist abuse on its own. A DoS review found the mitigations covered only `POST /report`, leaving the real amplifier — the dashboard — unprotected. Fixed, all backward-compatible.
+
+### Fixed — the dashboard GET was an unthrottled amplifier
+`GET /` does one KV `list()` **plus one `get()` per provider key** (~98 reads) — a ~99× amplification — and had **no rate limit and no cache**, so every hit re-scanned the whole namespace. Now:
+- **Rate limit covers every route**, not just POST, so a flood of cheap dashboard GETs is throttled per IP.
+- **Per-isolate render cache** (`DASHBOARD_CACHE_MS`, keyed by `env` via a WeakMap) collapses a burst of `GET /` into a single KV scan per isolate per window.
+- **Provider fan-out capped** (`MAX_DASHBOARD_PROVIDERS`) so a pathologically large namespace can't turn one request into an unbounded number of KV reads.
+
+### Fixed — the rate limiter could itself be a memory-DoS
+Under a unique-IP flood, `rateBuckets` only evicted *expired* entries, so a flood of fresh IPs grew it past the cap unbounded. It now drops expired entries and, if still over `RATE_BUCKETS_MAX`, resets wholesale — bounding the limiter's own footprint.
+
+### Clarified — this is a speed bump, not a hard guarantee
+A per-isolate Map can't stop a distributed attacker rotating isolates/IPs. The code and `worker/README.md` now state plainly: for a hard guarantee, **set `AUTH_TOKEN`** and front the Worker with Cloudflare's native Rate Limiting / WAF (or a Durable Object). `ipOf()` centralizes client-IP extraction (prefers the edge-set `CF-Connecting-IP`).
+
+### Tests
+Added 6 assertions to `test/test-worker.js` (now 52): the dashboard GET is rate-limited (429 over the cap), a burst of `GET /` triggers only one KV `list()` (cache works), and `ipOf()` prefers `CF-Connecting-IP`, falls back to the first `X-Forwarded-For`, and returns `unknown` otherwise.
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.24.

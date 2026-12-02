@@ -7,13 +7,25 @@ const MAX_NOTE_LENGTH  = 300;
 // Hard cap on the accepted POST body. A report is tiny (a provider id, a few
 // short notes, a domain); anything larger is abuse, so reject before parsing.
 const MAX_BODY_BYTES   = 4096;
-// Best-effort per-IP rate limit for POST /report. State is per-isolate (each
-// Cloudflare isolate keeps its own Map), so this is a speed bump against casual
-// flooding, not a global quota — a determined attacker rotating isolates can
-// still get through. For a hard guarantee, front the Worker with a real limiter
-// (e.g. Cloudflare Rate Limiting / a Durable Object).
-const RATE_LIMIT       = 30;       // reports allowed per window per IP
+// Upper bound on how many provider sections the dashboard will render. The
+// registry has ~98 providers, so this is purely a defensive cap against a
+// pathologically large KV namespace.
+const MAX_DASHBOARD_PROVIDERS = 200;
+// In-isolate cache for the rendered dashboard. The dashboard is an amplifier
+// (1 request -> 1 KV list + N KV reads), so a short-lived cache collapses a
+// burst of GET / requests into a single KV scan per isolate per window. Keyed
+// by `env` (a WeakMap) so multiple bindings/namespaces never share a render.
+const DASHBOARD_CACHE_MS = 5000;
+const _dashboardCache   = new WeakMap(); // env -> { ts, html }
+// Best-effort per-IP rate limit, applied to EVERY route (not just POST) so a
+// flood of cheap GET / dashboard hits is throttled too. State is per-isolate
+// (each Cloudflare isolate keeps its own Map), so this is a speed bump against
+// casual flooding, not a global quota — a determined attacker rotating isolates
+// can still get through. For a hard guarantee, set AUTH_TOKEN and front the
+// Worker with Cloudflare's native Rate Limiting / WAF or a Durable Object.
+const RATE_LIMIT       = 30;       // requests allowed per window per IP
 const RATE_WINDOW_MS   = 60000;    // 1 minute
+const RATE_BUCKETS_MAX = 10000;    // hard cap on tracked IPs (memory bound)
 const rateBuckets      = new Map(); // ip -> { count, resetAt }
 
 function rateLimited(ip) {
@@ -21,11 +33,21 @@ function rateLimited(ip) {
   let b = rateBuckets.get(ip);
   if (!b || now >= b.resetAt) { b = { count: 0, resetAt: now + RATE_WINDOW_MS }; rateBuckets.set(ip, b); }
   b.count++;
-  // Opportunistic cleanup so the map can't grow without bound.
-  if (rateBuckets.size > 10000) {
+  // Bound memory under a unique-IP flood: first drop expired windows, and if
+  // the map is still over the cap (a flood of fresh, unexpired IPs) reset it
+  // wholesale. This caps the limiter's own footprint at ~RATE_BUCKETS_MAX.
+  if (rateBuckets.size > RATE_BUCKETS_MAX) {
     for (const [k, v] of rateBuckets) if (now >= v.resetAt) rateBuckets.delete(k);
+    if (rateBuckets.size > RATE_BUCKETS_MAX) rateBuckets.clear();
   }
   return b.count > RATE_LIMIT;
+}
+
+// Client IP for rate limiting. CF-Connecting-IP is set by Cloudflare's edge and
+// is the trustworthy value; X-Forwarded-For is a best-effort fallback.
+function ipOf(request) {
+  return request.headers.get('CF-Connecting-IP') ||
+         request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() || 'unknown';
 }
 
 // Constant-time string comparison for the auth token, so a wrong token can't
@@ -154,15 +176,27 @@ export default {
     const url = new URL(request.url);
     if (request.method === 'OPTIONS') return withCors(new Response(null, { status: 204 }));
 
-    // Auth gate (after OPTIONS so CORS preflight always succeeds). No-op unless
-    // the Worker defines an AUTH_TOKEN secret.
+    // Rate limit EVERY route (dashboard, /reports, /report) per IP — the open
+    // dashboard is an amplifier, so throttling only POST is not enough. This is
+    // best-effort per-isolate; set AUTH_TOKEN + a real edge limiter for a hard
+    // guarantee (see rateLimited() notes).
+    if (rateLimited(ipOf(request))) return json({ error: 'Rate limit exceeded' }, 429);
+
+    // Auth gate (after OPTIONS + rate limit). No-op unless the Worker defines an
+    // AUTH_TOKEN secret.
     if (!checkAuth(request, env)) return json({ error: 'Unauthorized' }, 401);
 
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/dashboard')) {
+      // Serve a recent render from the per-isolate cache to collapse bursts.
+      const cached = _dashboardCache.get(env);
+      if (cached && Date.now() - cached.ts < DASHBOARD_CACHE_MS) return html(cached.html);
       try {
         const keys  = await env.REPORTS.list();
         const data  = {};
-        await Promise.all(keys.keys.map(async k => {
+        // Cap the fan-out so a huge namespace can't turn one request into an
+        // unbounded number of KV reads.
+        const limited = keys.keys.slice(0, MAX_DASHBOARD_PROVIDERS);
+        await Promise.all(limited.map(async k => {
           const pid = k.name.replace(/^provider:/, '');
           const raw = await env.REPORTS.get(k.name);
           // Skip any single corrupt/non-array record rather than failing the
@@ -172,7 +206,9 @@ export default {
             data[pid] = Array.isArray(parsed) ? parsed : [];
           } catch { /* leave this provider out of the dashboard */ }
         }));
-        return html(buildDashboard(data));
+        const rendered = buildDashboard(data);
+        _dashboardCache.set(env, { ts: Date.now(), html: rendered });
+        return html(rendered);
       } catch (e) {
         // Log the real cause server-side (visible in `wrangler tail`); return a
         // generic message so internal details never reach the client.
@@ -186,11 +222,6 @@ export default {
       // the post-read length check below catches a missing/lying header).
       const declared = Number(request.headers.get('Content-Length') || 0);
       if (declared > MAX_BODY_BYTES) return json({ error: 'Payload too large' }, 413);
-
-      // Per-IP rate limit (best-effort; see rateLimited() notes).
-      const ip = request.headers.get('CF-Connecting-IP') ||
-                 request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() || 'unknown';
-      if (rateLimited(ip)) return json({ error: 'Rate limit exceeded' }, 429);
 
       let body;
       try {

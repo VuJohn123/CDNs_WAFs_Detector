@@ -80,5 +80,8 @@ returns the raw JSON list for that provider. Both require the `AUTH_TOKEN`
 - Max 5 note strings per report, 300 chars each (truncated, not rejected).
 - Max 500 stored reports per provider (oldest dropped first).
 - Request body capped at 4 KB — larger `POST /report` bodies get `413`.
-- Best-effort per-IP rate limit on `POST /report` (30/min).
+- Best-effort per-IP rate limit on **every** route (30/min), including the
+  dashboard GET (which is cached per-isolate for a few seconds to collapse
+  bursts). This is a speed bump, not a global quota — for a hard guarantee set
+  `AUTH_TOKEN` and front the Worker with Cloudflare Rate Limiting / WAF.
 - All responses are `Cache-Control: no-store`.
