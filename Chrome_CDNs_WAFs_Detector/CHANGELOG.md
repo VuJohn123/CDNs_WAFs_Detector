@@ -597,3 +597,15 @@ For all 98 providers, every signal a `score()` reads (`s.<name>`) must be produc
 The unknown-header crowd filter only sees providers that declare a `knownHeaders` array. Three providers (`arvancloud`, `vncdn`, `railway`) read only standard headers (or none), so their vocabulary was implicit. Made `knownHeaders: []` explicit in each, and the audit now asserts every provider declares an array — so a forgotten `knownHeaders` can't silently make a provider's own headers look "unknown."
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.26.
+
+## v9.5.27 — release-pipeline hardening: Node matrix + CHANGELOG sequence linter
+
+No detection changes. Completes the release-pipeline phase (the packaged-artifact smoke-test shipped in v9.5.25).
+
+### Added — Node 20 + 22 test matrix
+CI now runs the full suite on both Node 20 and 22 (was single-version via `.nvmrc`), so the worker tests (which use global Web APIs) are verified across the supported LTS lines.
+
+### Added — CHANGELOG sequence linter (`test/test-manifest.js`)
+Beyond "does `## v<version>` exist", the suite now asserts the CHANGELOG's `## vX.Y.Z` headings are **unique**, **strictly ascending** in file order (the sequential-bump rule), and that the **highest equals the package version** — so a misordered or duplicated version heading fails the build. (+6 assertions, test-manifest now 53.)
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.27.

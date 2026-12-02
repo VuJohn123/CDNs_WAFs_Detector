@@ -83,6 +83,26 @@ for (const b of BUILDS) {
     const cl = fs.readFileSync(clPath, 'utf8');
     const heading = new RegExp(`^##\\s+v${VERSION.replace(/\./g, '\\.')}(?:\\s|$)`, 'm');
     check(heading.test(cl), `${b}: CHANGELOG.md missing "## v${VERSION}" heading`);
+
+    // Sequence linter: every "## vX.Y.Z" heading must be unique and strictly
+    // ascending in file order (the project's sequential-bump rule), and the
+    // highest must equal the package version.
+    const versions = [...cl.matchAll(/^##\s+v(\d+)\.(\d+)\.(\d+)(?:\s|$)/gm)]
+      .map(m => ({ raw: m[0].trim(), v: [+m[1], +m[2], +m[3]] }));
+    const seen = new Set();
+    let dupes = [];
+    for (const { raw } of versions) { if (seen.has(raw)) dupes.push(raw); seen.add(raw); }
+    check(dupes.length === 0, `${b}: CHANGELOG has duplicate version headings: ${dupes.join(', ')}`);
+    const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+    let ascending = true;
+    for (let i = 1; i < versions.length; i++) {
+      if (cmp(versions[i].v, versions[i - 1].v) <= 0) { ascending = false; break; }
+    }
+    check(ascending, `${b}: CHANGELOG version headings are not strictly ascending`);
+    if (versions.length) {
+      const highest = versions.reduce((a, b) => (cmp(b.v, a.v) > 0 ? b : a)).v.join('.');
+      check(highest === VERSION, `${b}: CHANGELOG highest version ${highest} !== package ${VERSION}`);
+    }
   }
 }
 
