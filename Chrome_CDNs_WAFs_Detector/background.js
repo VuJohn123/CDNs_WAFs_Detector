@@ -72,7 +72,10 @@ importScripts(
   'cncdn.js',
   'netacea.js',
   'safeline.js',
-  'botweak.js'
+  'botweak.js',
+  // v9.5.33 new providers (documented signals only)
+  'awswaf.js',
+  'cequence.js'
 );
 
 // ── Constants ─────────────────────────────────────────────────

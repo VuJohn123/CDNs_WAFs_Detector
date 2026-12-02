@@ -679,3 +679,24 @@ Pins the cheap, mechanical rules from Chrome's 2026 performance guidance so a fu
 Documents the subjective per-release check: Lighthouse on light/heavy/target pages must not trigger the "Chrome extensions negatively affected" warning (< 100 ms extension scripting), FCP delta enabled-vs-disabled must be negligible, and the service worker must be asleep when idle (steady idle CPU ⇒ a timer/keep-alive regressed).
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.32.
+
+## v9.5.33 — 2026 detection signals + new providers (documented-signals only)
+
+Detection additions, each gated by the no-bịa audit (every scored signal must be produced, every `knownHeaders` explicit). Registry now **100 providers / 100 UI entries**.
+
+### Added — AWS WAF (`awswaf.js`)
+Distinct from CloudFront (the CDN). AWS WAF sets the **documented** `x-amzn-waf-action` response header to `challenge`/`captcha` when it mitigates (AWS WAF docs). Header-only detection (no stable CNAME); `knownHeaders: ['x-amzn-waf-action']`; the broad "aws" org is deliberately NOT used as a corroborator (false-positive risk).
+
+### Added — Cequence (`cequence.js`)
+Cequence ASP is fronted via a **documented** CNAME to `*.cequence.cloud` (Cequence integration docs). CNAME-only detection; `knownHeaders: []` explicit (its `cequence-client-ip` is a request header, not response-observable).
+
+### Enriched — Vercel (`vercel.js`)
+Added the documented Firewall/BotID markers `x-vercel-mitigated: challenge` (+18) and `x-vercel-challenge-token` (+14) alongside the existing `x-vercel-challenge`/`x-vercel-waf-action`. `knownHeaders` extended accordingly.
+
+### Evaluated but NOT added (no documented client signal)
+HUMAN's `_px*` cookies are already covered by `perimeterx.js`; **CrowdSec** and **IO River** publish no stable client-observable header/CNAME, so adding them would be dead stubs (violates PRODUCTION.md #6 and the no-bịa rule) — skipped rather than faked.
+
+### Note — client-hints consistency deferred
+The 2026 `Sec-CH-UA`/`Sec-Fetch-*` consistency signal is observable only from **request** headers, which the current ambient pipeline (`onHeadersReceived`, response-only) doesn't capture. Wiring it needs a new `onBeforeSendHeaders` path + a dedicated surface; deferred to its own phase rather than shipped half-done.
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.33.

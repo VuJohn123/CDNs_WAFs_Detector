@@ -770,6 +770,23 @@ const PROVIDER_UI = {
   weakBot('radware','Radware Bot Manager','#e4002b','🛡️');
   weakBot('wallarm','Wallarm','#0b5fff','🧱');
   weakBot('reblaze','Reblaze (Link11)','#00a3a3','🧱');
+
+  // ── v9.5.33: AWS WAF + Cequence (documented signals only) ────
+  PROVIDER_UI.awswaf = { name:'AWS WAF', color:'#ff9900', icon:'🛡️',
+    productType:'WAF (AWS; inline, header-only)', groups:[
+    { title:'Headers', signals:[
+      { key:'awsWafChallenge', label:'x-amzn-waf-action: challenge / captcha',
+        tip:'Documented AWS WAF mitigation header — the only stable client signal' },
+      { key:'awsWafAction',    label:'x-amzn-waf-action present (any value)' },
+    ]},
+  ]};
+  PROVIDER_UI.cequence = { name:'Cequence', color:'#0057b8', icon:'🧬',
+    productType:'API security / bot management (inline; CNAME-based)', groups:[
+    { title:'Network', signals:[
+      { key:'cequenceCname', label:'CNAME → *.cequence.cloud',
+        tip:'Documented Cequence ASP integration target' },
+    ]},
+  ]};
 })();
 
 
@@ -2654,7 +2671,7 @@ function renderTree(result, domain) {
   const TAXONOMY = [
     {
       id: 'waf', label: 'WAF / Bot Protection', icon: '🛡', color: '#f0555a',
-      ids: ['imperva','sucuri','datadome','perimeterx','f5xc'],
+      ids: ['imperva','sucuri','datadome','perimeterx','f5xc','awswaf','cequence'],
       tip: 'Filters malicious traffic before it reaches the CDN or origin',
       // Providers in this list are true "full CDN" services — having 2+ of
       // THESE together in the same layer is unusual (most sites use one

@@ -102,4 +102,7 @@ const PROVIDER_META = {
   radware:    { name: 'Radware Bot Manager', color: '#e4002b' },
   wallarm:    { name: 'Wallarm',          color: '#0b5fff' },
   reblaze:    { name: 'Reblaze (Link11)', color: '#00a3a3' },
+  // ── v9.5.33 new providers (documented signals only) ─────────────
+  awswaf:     { name: 'AWS WAF',          color: '#ff9900' },
+  cequence:   { name: 'Cequence',         color: '#0057b8' },
 };

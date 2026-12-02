@@ -56,7 +56,7 @@ const PROVIDER_FILES = ['cloudflare', 'google', 'akamai', 'fastly', 'imperva',
   'keycdn', 'gcore', 'datadome', 'perimeterx', 'f5distributed', 'tencenteo',
   'alicdn', 'arvancloud', 'vncdn', 'flyio', 'render', 'railway', 'denodeploy',
   'heroku', 'litespeed', 'azion', 'kasada', 'volcengine', 'globalcdn', 'cncdn',
-  'netacea', 'safeline', 'botweak'];
+  'netacea', 'safeline', 'botweak', 'awswaf', 'cequence'];
 for (const f of PROVIDER_FILES) (0, eval)(fs.readFileSync(path.join(BUILD, f + '.js'), 'utf8'));
 const providers = self.CDN_PROVIDERS || [];
 

@@ -21,6 +21,7 @@ const PROVIDER_FILES = [
   'vncdn', 'flyio', 'render', 'railway', 'denodeploy', 'heroku',
   'litespeed', 'azion', 'kasada', 'volcengine', 'globalcdn', 'cncdn', 'netacea',
   'safeline', 'botweak',
+  'awswaf', 'cequence',
 ];
 
 let pass = 0;

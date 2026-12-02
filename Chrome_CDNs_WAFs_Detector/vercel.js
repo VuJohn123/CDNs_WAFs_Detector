@@ -23,10 +23,12 @@ self.CDN_PROVIDERS.push({
     'x-nextjs-stale-time',
     'x-vercel-cache',
     'x-vercel-challenge',
+    'x-vercel-challenge-token',
     'x-vercel-error',
     'x-vercel-execution-region',
     'x-vercel-id',
     'x-vercel-ip-country',
+    'x-vercel-mitigated',
     'x-vercel-proxy-signature',
     'x-vercel-sk',
     'x-vercel-waf-action',
@@ -49,6 +51,11 @@ self.CDN_PROVIDERS.push({
     xVercelIpCountry: false,
     // 2026: Bot Protection challenge header
     xVercelChallenge: false,
+    // 2026: documented Firewall/BotID mitigation header (x-vercel-mitigated:
+    // challenge) + its companion challenge token. Stronger than x-vercel-challenge
+    // because Vercel documents x-vercel-mitigated as the definitive marker.
+    xVercelMitigated: false,
+    xVercelChallengeToken: false,
     // v7.4: proxy-signature header — present when Vercel acts as a rewrite
     // proxy (confirmed via Vercel/Next.js team GitHub discussion; used for
     // request verification on rewrites, not officially documented but
@@ -98,6 +105,8 @@ self.CDN_PROVIDERS.push({
     if (res.headers.has('x-vercel-waf-action'))         s.xVercelWafAction  = true;
     if (/^[A-Z]{2}$/i.test(hR('x-vercel-ip-country').trim())) s.xVercelIpCountry = true;
     if (res.headers.has('x-vercel-challenge'))          s.xVercelChallenge  = true;
+    if (/challenge/i.test(hR('x-vercel-mitigated')))    s.xVercelMitigated  = true;
+    if (res.headers.has('x-vercel-challenge-token'))    s.xVercelChallengeToken = true;
     if (res.headers.has('x-vercel-proxy-signature'))    s.xVercelProxySignature = true;
   },
 
@@ -139,6 +148,8 @@ self.CDN_PROVIDERS.push({
     if (s.xVercelError)         n += 12;
     if (s.xVercelExecRegion)    n += 10;
     if (s.xVercelWafAction)     n += 16; // Vercel Firewall active
+    if (s.xVercelMitigated)     n += 18; // documented x-vercel-mitigated: challenge
+    if (s.xVercelChallengeToken) n += 14; // companion challenge token
     if (s.xVercelChallenge)     n += 14;
     if (s.xVercelProxySignature) n += 16;
     if (s.xVercelIpCountry)     n += 8;
