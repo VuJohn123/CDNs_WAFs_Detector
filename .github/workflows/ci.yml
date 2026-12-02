@@ -24,6 +24,9 @@ jobs:
       - name: Install (zero deps, deterministic via lockfile)
         run: npm ci --no-audit --no-fund
 
+      - name: Dependency audit (zero deps; fails on high+)
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Version single-source check
         run: npm run version:check
 
@@ -32,3 +35,8 @@ jobs:
 
       - name: Test suite
         run: npm test
+
+      # web-ext lint would have caught the missing Firefox data_collection_permissions
+      # (AMO submission blocker). Run via npx so the project stays zero-dep.
+      - name: Lint Firefox build (web-ext)
+        run: npx --yes web-ext@latest lint --source-dir FireFox_CDNs_WAFs_Detector

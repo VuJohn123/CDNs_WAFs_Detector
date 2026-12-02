@@ -712,3 +712,24 @@ No detection changes. Worker/infra only; fully backward-compatible.
 Bumped `compatibility_date` to `2026-12-01`, added `nodejs_compat`, an `[observability]` block (`enabled`, `head_sampling_rate = 0.1`), and a commented `RATE_LIMITER` binding example. The "Limits and abuse controls" section now documents the three layers (in-isolate + native binding + WAF edge rule).
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.34.
+
+## v9.5.35 — CI hardening: web-ext lint + dependency audit (and two AMO fixes it surfaced)
+
+No detection changes. Tooling/CI + the manifest fixes web-ext lint revealed.
+
+### Added — `web-ext lint` (Firefox) in CI
+Runs via `npx web-ext@latest` so the project stays zero-dep. It immediately surfaced two real AMO problems (below) that the Node test suite couldn't see — exactly the class of store-rejection bug it's meant to catch.
+
+### Fixed — manifest `description` exceeded AMO's 250-char limit (would be rejected)
+web-ext lint errored (`JSON_INVALID`: description must be ≤ 250 chars). Shortened the description in **both** manifests to a compliant, still-accurate one-liner.
+
+### Fixed — Firefox `strict_min_version` below the consent feature's floor
+`data_collection_permissions` is only honored on Firefox **140+** (desktop). With `strict_min_version: 115.0`, web-ext warned the consent declaration wouldn't apply on 115–139. Bumped `gecko.strict_min_version` to **140.0** (current ESR) so the opt-in consent is actually enforced. Tradeoff: Firefox 115–139 can no longer install the extension — the Mozilla-recommended path for the mandatory consent framework (the alternative is a custom pre-140 consent UI, a larger follow-up).
+
+### Added — dependency audit in CI
+`npm audit --omit=dev --audit-level=high` (trivially clean at zero deps) guards the lockfile against future advisories.
+
+### Note
+`web-ext lint` still reports ~53 advisory **warnings** (mostly `UNSAFE_VAR_ASSIGNMENT` for `innerHTML`, whose values are `escHtml`-sanitized, plus Chrome-only manifest keys) — non-fatal (CI passes on 0 errors); left as-is rather than churning the rendering layer.
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.35.

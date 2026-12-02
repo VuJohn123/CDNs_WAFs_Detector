@@ -41,6 +41,9 @@ for (const b of BUILDS) {
   check(m.manifest_version === 3, `${b}: manifest_version must be 3`);
   check(m.name === '__MSG_extName__', `${b}: name must be __MSG_extName__`);
   check(typeof m.description === 'string' && m.description.length > 0, `${b}: missing description`);
+  // AMO rejects a manifest description longer than 250 chars (web-ext lint JSON_INVALID).
+  check(typeof m.description === 'string' && m.description.length <= 250,
+    `${b}: description must be <= 250 chars (AMO); got ${m.description ? m.description.length : 0}`);
   check(m.default_locale === 'en', `${b}: default_locale must be en`);
 
   // ── version single-sourcing ────────────────────────────────
