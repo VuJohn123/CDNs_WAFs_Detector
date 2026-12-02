@@ -61,8 +61,13 @@ function makeEnv(extra) {
   }, extra || {});
 }
 
+let __callSeq = 0;
 async function call(method, url, env, opts) {
-  const req = new Request(url, Object.assign({ method }, opts || {}));
+  // Give each call a unique client IP so the worker's module-global rate
+  // limiter (keyed per IP) never carries state between test cases and causes
+  // spurious 429s as the suite grows. Callers can still override the header.
+  const headers = Object.assign({ 'CF-Connecting-IP': `198.51.100.${(++__callSeq) % 250 + 1}` }, (opts && opts.headers) || {});
+  const req = new Request(url, Object.assign({}, opts || {}, { method, headers }));
   return worker.fetch(req, env);
 }
 
@@ -140,6 +145,56 @@ async function call(method, url, env, opts) {
   {
     const res = await call('GET', 'http://x/nope', makeEnv());
     check(res.status === 404, 'unknown route => 404');
+  }
+
+  // ── regression: malformed / poisoned data must never crash ──
+  // (Each of these previously threw an UNHANDLED exception; PRODUCTION.md §1/§4/§9.)
+  {
+    const env = makeEnv();
+    // 1) null / array / scalar JSON bodies => clean 400, no throw.
+    for (const bad of ['null', '[1,2]', '5', '"x"', 'true']) {
+      const res = await call('POST', 'http://x/report', env, { body: bad });
+      check(res.status === 400, `non-object body ${bad} => 400`);
+    }
+    // 2) valid JSON object missing providerId still => 400.
+    const res2 = await call('POST', 'http://x/report', env, { body: JSON.stringify({ notes: ['x'] }) });
+    check(res2.status === 400, 'object without providerId => 400');
+  }
+  {
+    // 3) POST when the stored value is a non-array JSON (e.g. {"a":1}) must not
+    //    throw — it recovers to a fresh list and still stores the new report.
+    const env = makeEnv();
+    await env.REPORTS.put('provider:cloudflare', '{"a":1}');
+    const res = await call('POST', 'http://x/report', env, { body: JSON.stringify({ providerId: 'cloudflare', notes: ['x'] }) });
+    check(res.status === 200, 'non-array stored value => still 200');
+    const stored = JSON.parse(await env.REPORTS.get('provider:cloudflare'));
+    check(Array.isArray(stored) && stored.length === 1, 'non-array stored value recovered to a list');
+  }
+  {
+    // 4) POST when the stored value is corrupt JSON must not throw either.
+    const env = makeEnv();
+    await env.REPORTS.put('provider:cloudflare', 'oops{not json');
+    const res = await call('POST', 'http://x/report', env, { body: JSON.stringify({ providerId: 'cloudflare', notes: ['x'] }) });
+    check(res.status === 200, 'corrupt stored value (POST) => still 200');
+  }
+  {
+    // 5) GET /reports with a corrupt stored value => clean 500 JSON, no throw.
+    const env = makeEnv();
+    await env.REPORTS.put('provider:cloudflare', 'oops{not json');
+    const res = await call('GET', 'http://x/reports?provider=cloudflare', env);
+    check(res.status === 500, 'corrupt stored value (GET /reports) => 500');
+  }
+  {
+    // 6) dashboard skips a corrupt provider record but still renders the good
+    //    ones, and never leaks the internal error string.
+    const env = makeEnv();
+    await env.REPORTS.put('provider:good', JSON.stringify([{ notes: ['x-good'], domain: 'a.com' }]));
+    await env.REPORTS.put('provider:bad', 'oops{not json');
+    const res = await call('GET', 'http://x/', env);
+    check(res.status === 200, 'dashboard with one corrupt record => 200');
+    const html = await res.text();
+    check(html.includes('good'), 'dashboard still shows the good provider');
+    check(!/Error:/.test(html), 'dashboard does not leak internal error text');
   }
 
   // ── report ─────────────────────────────────────────────────

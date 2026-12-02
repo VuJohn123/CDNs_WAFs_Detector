@@ -165,11 +165,19 @@ export default {
         await Promise.all(keys.keys.map(async k => {
           const pid = k.name.replace(/^provider:/, '');
           const raw = await env.REPORTS.get(k.name);
-          data[pid] = raw ? JSON.parse(raw) : [];
+          // Skip any single corrupt/non-array record rather than failing the
+          // entire dashboard — one bad provider must not hide all the others.
+          try {
+            const parsed = raw ? JSON.parse(raw) : [];
+            data[pid] = Array.isArray(parsed) ? parsed : [];
+          } catch { /* leave this provider out of the dashboard */ }
         }));
         return html(buildDashboard(data));
       } catch (e) {
-        return html(`<pre>Error: ${e.message}</pre>`, 500);
+        // Log the real cause server-side (visible in `wrangler tail`); return a
+        // generic message so internal details never reach the client.
+        console.error('dashboard error:', e && e.message);
+        return html('<pre>Dashboard unavailable. Check the Worker logs.</pre>', 500);
       }
     }
 
@@ -190,6 +198,12 @@ export default {
         if (text.length > MAX_BODY_BYTES) return json({ error: 'Payload too large' }, 413);
         body = JSON.parse(text);
       } catch { return json({ error: 'Invalid JSON' }, 400); }
+      // A report must be a plain JSON object. Reject null, arrays, and scalars
+      // (e.g. `null`, `[1,2]`, `5`, `"x"`) here so the field access below can
+      // never throw on an unexpected shape.
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return json({ error: 'Invalid report' }, 400);
+      }
       const providerId = String(body.providerId || '').slice(0, 40).replace(/[^a-z0-9_-]/gi, '');
       if (!providerId) return json({ error: 'Missing providerId' }, 400);
       const notes = [
@@ -204,7 +218,15 @@ export default {
       // application header, not a provider signal at all).
       const domain = String(body.domain || '').slice(0, 253).toLowerCase().replace(/[^a-z0-9.-]/g, '');
       const key      = `provider:${providerId}`;
-      const existing = JSON.parse(await env.REPORTS.get(key) || '[]');
+      // The stored value is untrusted: it may be corrupt or a non-array (a
+      // previous bug, manual edit, or partial write). Never let that throw —
+      // fall back to an empty list so a single bad record can't permanently
+      // break all future reports for this provider.
+      let existing;
+      try {
+        const parsed = JSON.parse(await env.REPORTS.get(key) || '[]');
+        existing = Array.isArray(parsed) ? parsed : [];
+      } catch { existing = []; }
       existing.unshift({ notes, domain: domain || null, engineVersion: body.engineVersion || null, ts: Date.now() });
       await env.REPORTS.put(key, JSON.stringify(existing.slice(0, MAX_PER_PROVIDER)));
       return json({ ok: true });
@@ -213,8 +235,14 @@ export default {
     if (request.method === 'GET' && url.pathname === '/reports') {
       const pid = (url.searchParams.get('provider') || '').replace(/[^a-z0-9_-]/gi, '');
       if (!pid) return json({ error: '?provider= required' }, 400);
-      const raw = await env.REPORTS.get(`provider:${pid}`);
-      return json(raw ? JSON.parse(raw) : []);
+      try {
+        const raw = await env.REPORTS.get(`provider:${pid}`);
+        if (!raw) return json([]);
+        const parsed = JSON.parse(raw);
+        return json(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        return json({ error: 'Stored reports are unreadable' }, 500);
+      }
     }
 
     return json({ error: 'Not found' }, 404);

@@ -501,3 +501,24 @@ The `test/run-tests.js` referenced (but never committed) in the v9.5.18 entry no
 Added `LICENSE` (MIT), `SECURITY.md`, `CONTRIBUTING.md`, `.editorconfig`, `.nvmrc`; hardened `.gitignore`. Moved `PRODUCTION.md` to the repo root (it is a project-wide standard, not build-specific) so the two builds stay at full parity. Fixed the root `worker-README.md` that wrongly described crowd reporting as "on by default" (it is **off** by default) and clarified the `AUTH_TOKEN` secret. Corrected the fabricated "183/183" test-suite claim in the v9.5.18 entry (see that entry's correction note).
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.21.
+
+## v9.5.22 — crowd-signatures Worker: malformed/poisoned-data hardening
+
+No detection changes. A PRODUCTION.md audit of `worker/crowd-signatures-worker.js` found four reproducible defects where untrusted or assumed-shape data threw **unhandled** exceptions (a single bad request or one poisoned KV record could 500, and in the POST path permanently break all future reports for that provider). All four are fixed; valid-request behavior is unchanged.
+
+### Fixed — `POST /report` crashed on a non-object JSON body
+A body of `null` (also arrays/scalars like `[1,2]`, `5`, `"x"`, `true`) parsed fine but then threw `Cannot read properties of null (reading 'providerId')`. Now rejected up front with a clean `400 Invalid report` unless the parsed body is a plain object.
+
+### Fixed — a poisoned stored record permanently broke a provider's reports
+If the KV value for a provider was valid JSON but **not an array** (e.g. `{"a":1}`), the read-modify-write threw `existing.unshift is not a function`, so every subsequent report for that provider failed. The read now falls back to an empty list on any non-array or unparsable value, so a single bad record self-heals on the next report instead of wedging the provider.
+
+### Fixed — `GET /reports` crashed on a corrupt stored value
+A corrupt stored value made `JSON.parse` throw out of the handler. Now wrapped: returns `[]` for a missing key, the array for a valid one, and a clean `500` JSON error (never a crash) for unreadable data.
+
+### Fixed — dashboard failed wholesale and leaked internal errors
+One corrupt provider record made the entire dashboard 500, and the error page interpolated the raw `e.message` to the client (information disclosure). Now each record is parsed independently — corrupt ones are skipped while the rest render — and the catch logs the real cause server-side (`wrangler tail`) while returning a generic message to the client.
+
+### Tests
+Added six regression cases to `test/test-worker.js` (non-object bodies, non-array stored value, corrupt stored value on POST and on GET /reports, and dashboard resilience + no error leakage), and made the test client use a unique source IP per call so the worker's per-IP rate limiter can't cause cross-test 429s as the suite grows. `test-worker` now 46 assertions.
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.22.
