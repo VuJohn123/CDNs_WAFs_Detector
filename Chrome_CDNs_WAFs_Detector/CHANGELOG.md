@@ -652,3 +652,18 @@ This is the honest declaration for this extension: nothing is transmitted withou
 `test/test-manifest.js` now asserts the Firefox manifest declares `data_collection_permissions`, that `required` is exactly `["none"]`, that every `optional` entry is a valid taxonomy type, and that `websiteContent` + `browsingActivity` are present — so the consent declaration can't silently regress or drift from what the code actually sends.
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.30.
+
+## v9.5.31 — service-worker lifecycle correctness (2026 MV3 guidance)
+
+No detection changes. Corrects two lifecycle anti-patterns flagged by Chrome's 2026 performance guidance ("let the service worker sleep").
+
+### Fixed — keep-alive alarm was below Chrome's floor (and a no-op)
+`background.js` created a `periodInMinutes: 0.33` (~20 s) "keep-alive" alarm. Since **Chrome 120** the minimum alarms period is **30 s**, so it was silently clamped — the "every ~20 s" comment was false, and Chrome's guidance is explicit: avoid keep-alive tricks. Removed the alarm entirely. Active work already keeps the SW alive for free (every `fetch()` and extension-API call resets the ~30 s idle timer, so network-bound batch/watchlist scans never abort mid-flight); the remaining alarms (watchlist / IP-refresh / update-check) all use real ≥30 s periods.
+
+### Fixed — always-on offscreen document
+An offscreen document was created unconditionally at SW startup (`reasons: ['BLOBS']`) purely to warm the IP-range cache — the "a hidden page that never sleeps holds memory all day" anti-pattern. It's now created **lazily, once, on the first real scan** (`performScan`), so users who never scan pay nothing. Still feature-detected (`chrome.offscreen`) and gracefully absent on Firefox/older Chrome.
+
+### Tests
+`test/test-background.js` now statically asserts every numeric `periodInMinutes` is ≥ 0.5 (the 30 s floor), that no `KEEPALIVE_ALARM` remains, and that `ensureOffscreenDocument()` is not a bare top-level call but is triggered from `performScan`. (+5 assertions, test-background now 47.)
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.31.

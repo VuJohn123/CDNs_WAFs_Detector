@@ -898,6 +898,7 @@ async function performScan(domain, progress) {
   if (!isIPLiteral(domain) && !isValidScanDomain(domain)) {
     throw new Error('Invalid target — enter a domain (example.com) or IP (1.2.3.4)');
   }
+  ensureOffscreenDocument(); // lazy, one-shot cache warm-up (non-blocking, never at startup)
   await rangesReady;
   const providers = self.CDN_PROVIDERS || [];
   const allSig    = Object.fromEntries(providers.map(p => {
@@ -1805,12 +1806,19 @@ try {
 // Round-3 additions: C1, A1, A2/A3, A4, A5
 // ════════════════════════════════════════════════════════════════
 
-// ── C1: Service-worker keep-alive heartbeat ───────────────────
-// MV3 service workers are killed after ~30 s of inactivity.
-// A periodic alarm every ~20 s reactivates the SW before Chrome
-// terminates it, so long batch/watchlist scans don't silently abort.
-const KEEPALIVE_ALARM = 'cdnwaf-keepalive';
-chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.33 });
+// ── C1: Service-worker keep-alive — intentionally NONE ────────
+// MV3 service workers are killed after ~30 s of inactivity, and it's
+// tempting to add a short periodic alarm to "keep it alive." We don't:
+//   • Since Chrome 120 the minimum alarms period is 30 s, so a sub-30 s
+//     heartbeat is silently clamped anyway (the old 0.33-min alarm never
+//     actually fired faster than 30 s).
+//   • Chrome's 2026 guidance is explicit: let the service worker sleep;
+//     keep-alive tricks waste memory/CPU all day.
+//   • Active work already keeps the SW alive for free — every fetch() and
+//     every extension-API call resets the ~30 s idle timer, so batch and
+//     watchlist scans (which are network-bound) never abort mid-flight.
+// The watchlist/IP-refresh/update alarms below use real (>=30 s) periods
+// and are the only scheduled wake-ups the extension needs.
 
 // ── A5 + Round-6: Multi-resolver anycast mapping, extended with
 // DNS-blocking detection, ECS-leak detection, DNSSEC status, and a
@@ -2645,7 +2653,6 @@ checkForUpdate(); // also check once immediately on SW startup, not just on the 
 
 // ── A4 improvement: scheduled watchlist re-scans ──────────────
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === KEEPALIVE_ALARM) return; // no-op — just reactivates SW
   if (alarm.name === WATCHLIST_ALARM) runWatchlistCheck();
   if (alarm.name === IP_REFRESH_ALARM) {
     // Daily refresh of official CDN/edge-provider IP ranges (Cloudflare's
@@ -2713,24 +2720,29 @@ chrome.commands.onCommand.addListener(async (command) => {
   }
 });
 
-// ── B2: Offscreen document for cache warming ──────────────────
-// Chrome 116+: offscreen documents can keep a hidden DOM-backed page alive
-// so that IP-range JSON can be fetched + cached without waiting for the SW
-// to wake from cold. Gracefully absent on older Chrome or Firefox.
+// ── B2: Offscreen document for cache warming (lazy, one-shot) ─
+// Chrome 116+: an offscreen document can fetch + cache IP-range JSON while
+// the SW is warm. It is NOT created at startup — an always-alive hidden page
+// is exactly the "never sleeps, holds memory all day" anti-pattern Chrome's
+// 2026 guidance warns against. Instead we warm it lazily, once, on the first
+// real scan (see performScan), so users who never scan pay nothing. Gracefully
+// absent on older Chrome or Firefox.
+let _offscreenWarmed = false;
 async function ensureOffscreenDocument() {
-  if (!chrome.offscreen) return; // Chrome <116 or Firefox — skip
+  if (_offscreenWarmed) return;            // one-shot per SW lifetime
+  if (!chrome.offscreen) return;            // Chrome <116 or Firefox — skip
+  _offscreenWarmed = true;
   try {
     const existing = await chrome.offscreen.hasDocument().catch(() => false);
     if (!existing) {
       await chrome.offscreen.createDocument({
         url: chrome.runtime.getURL('offscreen.html'),
         reasons: ['BLOBS'],
-        justification: 'Warm IP-range cache on extension startup to eliminate cold-start scan delay'
+        justification: 'Warm IP-range cache on first scan to eliminate cold-start scan delay'
       });
     }
   } catch {} // non-fatal if offscreen not available
 }
-ensureOffscreenDocument();
 
 // ── B5: API mode docs anchor ──────────────────────────────────
 // The onMessageExternal listener below accepts scan requests from pages

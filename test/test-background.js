@@ -130,6 +130,25 @@ check(unk.length === 1 && unk[0] === 'x-totally-made-up-header', 'custom header 
 check(A.findUnknownHeaders(['x-anything'], []).length === 0, 'no providers => no unknown headers');
 check(A.findUnknownHeaders(['cf-ray'], ['cloudflare']).length === 0, 'provider-known header excluded');
 
+// ── service-worker lifecycle (2026 MV3 guidance) ─────────────
+// No sub-30s alarms: Chrome 120+ clamps alarms to a 30 s minimum, so a
+// shorter "keep-alive" period is a silent no-op and an anti-pattern.
+{
+  const periods = [...src.matchAll(/periodInMinutes:\s*([0-9.]+)/g)].map(m => parseFloat(m[1]));
+  check(periods.length > 0, 'background.js declares at least one alarm period');
+  check(periods.every(p => p >= 0.5),
+    `all numeric alarm periods must be >= 0.5 min (30 s Chrome floor); found: ${periods.join(', ')}`);
+  check(!/KEEPALIVE_ALARM/.test(src), 'no keep-alive alarm (let the SW sleep)');
+}
+// Offscreen warm-up must be lazy (triggered from performScan), never a
+// bare top-level call that keeps a hidden page alive all session.
+{
+  const topLevelCall = /^\s*ensureOffscreenDocument\(\);\s*$/m.test(src);
+  check(!topLevelCall, 'ensureOffscreenDocument() must not be called unconditionally at top level');
+  const ps = grabFunction('performScan');
+  check(/ensureOffscreenDocument\(\)/.test(ps), 'performScan triggers the lazy offscreen warm-up');
+}
+
 // ── crowd-report gating (privacy + honest write results) ─────
 // Extract fetchCrowdReports / maybeSubmitCrowdReport with their collaborators
 // stubbed, to prove: (a) the read-back makes NO network call when reporting is
