@@ -48,11 +48,26 @@ wrangler deploy
 ```toml
 name = "cdnwaf-crowd-signatures"
 main = "crowd-signatures-worker.js"
-compatibility_date = "2026-01-01"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
 
 kv_namespaces = [
   { binding = "REPORTS", id = "PASTE_YOUR_KV_NAMESPACE_ID_HERE" }
 ]
+
+# Optional but recommended: native account-wide rate limiting (Wrangler >= 4.36).
+# Caps load across ALL isolates (the in-Worker limiter is per-isolate only). Create
+# the namespace once with `wrangler` and paste its id, or omit this block entirely —
+# the Worker feature-detects it and falls back to the in-isolate limiter when absent.
+# [[unsafe.bindings]]
+# name = "RATE_LIMITER"
+# type = "ratelimit"
+# namespace_id = "1001"
+
+# Workers Logs & Traces (2026 best practice): searchable structured logs.
+[observability]
+enabled = true
+head_sampling_rate = 0.1
 ```
 
 After `wrangler deploy`, you'll get a URL like
@@ -108,10 +123,14 @@ JSON list for a single provider. Both require the `AUTH_TOKEN` (via
 - Max 500 stored reports per provider (oldest dropped first).
 - Request body capped at 4 KB — larger `POST /report` bodies are rejected
   with `413` before parsing.
-- Best-effort per-IP rate limit on `POST /report` (30 per minute, keyed on
+- Best-effort per-IP rate limit on **every** route (30 per minute, keyed on
   `CF-Connecting-IP` / `X-Forwarded-For`). This is a per-isolate speed bump,
-  not a global quota — for a hard guarantee, front the Worker with a real
-  limiter (Cloudflare Rate Limiting or a Durable Object).
+  not a global quota. Two optional stronger layers, both feature-detected (the
+  Worker works unchanged without either): (1) the native **Rate Limiting
+  binding** (`RATE_LIMITER`, see `wrangler.toml` above) caps load across all
+  isolates; (2) a **Cloudflare WAF rate-limiting rule** in front of the Worker
+  gives a hard global ceiling. For a strict cross-location limit, a Durable
+  Object also works.
 - All responses are `Cache-Control: no-store`.
 
 ## Hard global rate limiting with a Cloudflare Rate Limiting rule (optional)

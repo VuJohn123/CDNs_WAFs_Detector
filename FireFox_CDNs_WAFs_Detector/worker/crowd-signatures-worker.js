@@ -50,6 +50,26 @@ function ipOf(request) {
          request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() || 'unknown';
 }
 
+// Third-layer, account-wide rate limit via Cloudflare's native Rate Limiting
+// binding (Wrangler >= 4.36). Feature-detected: when the binding is not
+// configured (the default, and in `wrangler dev` / tests without it) this is a
+// no-op and the in-isolate limiter still applies, so existing deployments keep
+// working unchanged. The binding is approximate and per-location, but caps load
+// across ALL isolates — the hard global ceiling the in-isolate Map can't give.
+// For a strict global limit, also front the Worker with a WAF rate-limiting rule
+// (see README). Never fail-closed on a limiter error; the in-isolate layer still
+// runs, so an error here can only make us more permissive, never less.
+async function nativeRateLimited(env, ip) {
+  const rl = env && env.RATE_LIMITER;
+  if (!rl || typeof rl.limit !== 'function') return false;
+  try {
+    const res = await rl.limit({ key: ip });
+    return res && res.success === false;
+  } catch {
+    return false;
+  }
+}
+
 // Constant-time string comparison for the auth token, so a wrong token can't
 // be recovered byte-by-byte via response-timing differences. Length differences
 // are folded into the accumulator and the loop always runs the full max length.
@@ -190,10 +210,15 @@ export default {
     if (request.method === 'OPTIONS') return withCors(new Response(null, { status: 204 }));
 
     // Rate limit EVERY route (dashboard, /reports, /report) per IP — the open
-    // dashboard is an amplifier, so throttling only POST is not enough. This is
-    // best-effort per-isolate; set AUTH_TOKEN + a real edge limiter for a hard
-    // guarantee (see rateLimited() notes).
-    if (rateLimited(ipOf(request))) return json({ error: 'Rate limit exceeded' }, 429);
+    // dashboard is an amplifier, so throttling only POST is not enough. Two
+    // layers: (1) the native Rate Limiting binding, if configured, caps load
+    // across all isolates (approximate, per-location); (2) the in-isolate
+    // rateLimited() Map is the always-on speed bump that also works in
+    // `wrangler dev`/tests. Set AUTH_TOKEN + a WAF edge rule for a hard global
+    // guarantee (see nativeRateLimited()/rateLimited() notes).
+    const ip = ipOf(request);
+    if (await nativeRateLimited(env, ip) || rateLimited(ip))
+      return json({ error: 'Rate limit exceeded' }, 429);
 
     // Auth gate (after OPTIONS + rate limit). No-op unless the Worker defines an
     // AUTH_TOKEN secret.

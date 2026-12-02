@@ -20,7 +20,7 @@ function check(cond, msg) { if (cond) pass++; else failures.push(msg); }
 // ── load worker, exposing its internals + default export ─────
 const instrumented = SRC
   .replace('export default {', 'globalThis.__worker = {')
-  + '\n;globalThis.__internals = { timingSafeEqual, rateLimited, ipOf, checkAuth, MAX_BODY_BYTES, RATE_LIMIT, _dashboardCache };';
+  + '\n;globalThis.__internals = { timingSafeEqual, rateLimited, nativeRateLimited, ipOf, checkAuth, MAX_BODY_BYTES, RATE_LIMIT, _dashboardCache };';
 // Provide the Web globals the module expects (Node 18+ has them natively).
 (0, eval)(instrumented);
 const worker = globalThis.__worker;
@@ -72,6 +72,21 @@ async function call(method, url, env, opts) {
 }
 
 (async () => {
+  // ── nativeRateLimited (Cloudflare Rate Limiting binding) ─────
+  check(await I.nativeRateLimited({}, '1.2.3.4') === false, 'no binding => not limited');
+  check(await I.nativeRateLimited({ RATE_LIMITER: { async limit() { return { success: true }; } } }, '1.2.3.4') === false,
+    'binding allows => not limited');
+  check(await I.nativeRateLimited({ RATE_LIMITER: { async limit() { return { success: false }; } } }, '1.2.3.4') === true,
+    'binding blocks => limited');
+  check(await I.nativeRateLimited({ RATE_LIMITER: { async limit() { throw new Error('boom'); } } }, '1.2.3.4') === false,
+    'binding error => fail-open (not limited)');
+  // End-to-end: a blocking binding yields 429 through the real fetch handler.
+  {
+    const env = makeEnv({ RATE_LIMITER: { async limit() { return { success: false }; } } });
+    const res = await call('POST', 'http://x/report', env, { body: JSON.stringify({ providerId: 'cloudflare', notes: ['x'] }) });
+    check(res.status === 429, 'blocking binding => 429 through fetch()');
+  }
+
   // OPTIONS preflight always succeeds, even with auth set.
   {
     const res = await call('OPTIONS', 'http://x/report', makeEnv({ AUTH_TOKEN: 't' }));

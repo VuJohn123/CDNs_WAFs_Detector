@@ -35,11 +35,23 @@ wrangler deploy
 ```toml
 name = "cdnwaf-crowd-signatures"
 main = "crowd-signatures-worker.js"
-compatibility_date = "2026-01-01"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
 
 kv_namespaces = [
   { binding = "REPORTS", id = "PASTE_YOUR_KV_NAMESPACE_ID_HERE" }
 ]
+
+# Optional (Wrangler >= 4.36): native account-wide rate limiting across all
+# isolates. Feature-detected — omit it and the in-Worker limiter still applies.
+# [[unsafe.bindings]]
+# name = "RATE_LIMITER"
+# type = "ratelimit"
+# namespace_id = "1001"
+
+[observability]
+enabled = true
+head_sampling_rate = 0.1
 ```
 
 After `wrangler deploy`, you'll get a URL like
@@ -81,9 +93,12 @@ returns the raw JSON list for that provider. Both require the `AUTH_TOKEN`
 - Max 500 stored reports per provider (oldest dropped first).
 - Request body capped at 4 KB — larger `POST /report` bodies get `413`.
 - Best-effort per-IP rate limit on **every** route (30/min), including the
-  dashboard GET (which is cached per-isolate for a few seconds to collapse
-  bursts). This is a speed bump, not a global quota — for a hard guarantee set
-  `AUTH_TOKEN` and front the Worker with Cloudflare Rate Limiting / WAF.
+  dashboard GET (cached per-isolate for a few seconds to collapse bursts). A
+  speed bump, not a global quota. Two optional, feature-detected stronger
+  layers (the Worker works unchanged without either): the native **Rate
+  Limiting binding** (`RATE_LIMITER`, see `wrangler.toml`) caps load across all
+  isolates, and a **Cloudflare WAF rate-limiting rule** in front of the Worker
+  gives a hard global ceiling. Set `AUTH_TOKEN` too.
 - All responses are `Cache-Control: no-store`.
 
 ## Hard global rate limiting (optional, Cloudflare Rate Limiting rule)

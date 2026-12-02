@@ -700,3 +700,15 @@ HUMAN's `_px*` cookies are already covered by `perimeterx.js`; **CrowdSec** and 
 The 2026 `Sec-CH-UA`/`Sec-Fetch-*` consistency signal is observable only from **request** headers, which the current ambient pipeline (`onHeadersReceived`, response-only) doesn't capture. Wiring it needs a new `onBeforeSendHeaders` path + a dedicated surface; deferred to its own phase rather than shipped half-done.
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.33.
+
+## v9.5.34 — Worker on the 2026 Cloudflare runtime (native rate-limit binding + observability)
+
+No detection changes. Worker/infra only; fully backward-compatible.
+
+### Added — native Rate Limiting binding (3rd layer, feature-detected)
+`crowd-signatures-worker.js` now optionally uses Cloudflare's native **Rate Limiting binding** (`env.RATE_LIMITER`, Wrangler ≥ 4.36) as an account-wide layer that caps load across **all** isolates — the hard global ceiling the in-isolate `Map` can't provide. It is feature-detected: when the binding is absent (the default, and in `wrangler dev`/tests) it's a no-op and the in-isolate limiter still applies, so existing deployments are unchanged. Limiter errors fail **open** (never less permissive than before). `test/test-worker.js` covers no-binding / allow / block / error and an end-to-end 429 through `fetch()`. (+5 assertions, test-worker now 62.)
+
+### Docs — current `wrangler.toml` (both READMEs)
+Bumped `compatibility_date` to `2026-12-01`, added `nodejs_compat`, an `[observability]` block (`enabled`, `head_sampling_rate = 0.1`), and a commented `RATE_LIMITER` binding example. The "Limits and abuse controls" section now documents the three layers (in-isolate + native binding + WAF edge rule).
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.34.
