@@ -21,9 +21,11 @@ function check(cond, msg) { if (cond) pass++; else failures.push(msg); }
 // ── extractors ───────────────────────────────────────────────
 function grabFunction(name) {
   const marker = 'function ' + name;
-  const i = src.indexOf(marker);
-  if (i < 0) throw new Error('function not found: ' + name);
-  let j = src.indexOf('{', i), depth = 0;
+  const at = src.indexOf(marker);
+  if (at < 0) throw new Error('function not found: ' + name);
+  // Preserve a leading `async ` so extracted async functions stay awaitable.
+  const i = src.slice(Math.max(0, at - 6), at) === 'async ' ? at - 6 : at;
+  let j = src.indexOf('{', at), depth = 0;
   for (let k = j; k < src.length; k++) {
     const c = src[k];
     if (c === '{') depth++;
@@ -128,10 +130,100 @@ check(unk.length === 1 && unk[0] === 'x-totally-made-up-header', 'custom header 
 check(A.findUnknownHeaders(['x-anything'], []).length === 0, 'no providers => no unknown headers');
 check(A.findUnknownHeaders(['cf-ray'], ['cloudflare']).length === 0, 'provider-known header excluded');
 
-// ── report ───────────────────────────────────────────────────
-if (failures.length) {
-  console.error(`\n✗ test-background: ${failures.length} failure(s), ${pass} passed:`);
-  for (const f of failures) console.error('  - ' + f);
-  process.exit(1);
+// ── crowd-report gating (privacy + honest write results) ─────
+// Extract fetchCrowdReports / maybeSubmitCrowdReport with their collaborators
+// stubbed, to prove: (a) the read-back makes NO network call when reporting is
+// disabled, and (b) writes return a real {sent,reason} instead of fake success.
+const crowdScript = [
+  'let CROWD_REPORTS_CACHE_MS = 600000;',
+  'let _crowdReportsCache = new Map();',
+  grabFunction('crowdReportsBaseUrl'),
+  grabFunction('fetchCrowdReports'),
+  grabFunction('maybeSubmitCrowdReport'),
+  'this.__crowd = { fetchCrowdReports, maybeSubmitCrowdReport, crowdReportsBaseUrl };',
+].join('\n');
+
+function makeCrowdSandbox(settings, fetchImpl) {
+  const ctx = {
+    getSettings: async () => settings,
+    fetchWithRetry: async (...a) => { ctx.__fetchCalls.push(a); return fetchImpl(...a); },
+    fetchT: async (...a) => { ctx.__fetchCalls.push(a); return fetchImpl(...a); },
+    ENGINE_VERSION: 3,
+    __fetchCalls: [],
+    Map, Date, JSON, encodeURIComponent, String, Array,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(crowdScript, ctx);
+  return ctx;
 }
-console.log(`✓ test-background: ${pass} assertions passed.`);
+
+(async () => {
+  // (a) read-back is gated on crowdReportEnabled — endpoint is pre-filled, so
+  //     without the enabled check this would leak the user's IP + provider.
+  {
+    const off = makeCrowdSandbox(
+      { crowdReportEnabled: false, crowdReportEndpoint: 'https://w.example/report', crowdReportToken: '' },
+      () => ({ ok: true, json: async () => [] })
+    );
+    const list = await off.__crowd.fetchCrowdReports('cloudflare');
+    check(Array.isArray(list) && list.length === 0, 'disabled: read-back returns []');
+    check(off.__fetchCalls.length === 0, 'disabled: read-back makes NO network call');
+  }
+  {
+    const on = makeCrowdSandbox(
+      { crowdReportEnabled: true, crowdReportEndpoint: 'https://w.example/report', crowdReportToken: 't' },
+      () => ({ ok: true, json: async () => [{ notes: ['x'] }] })
+    );
+    const list = await on.__crowd.fetchCrowdReports('cloudflare');
+    check(on.__fetchCalls.length === 1, 'enabled: read-back does call the Worker');
+    check(list.length === 1, 'enabled: read-back returns the reports');
+    // base URL strips the /report suffix to reach the /reports sibling route
+    check(on.__fetchCalls[0][0] === 'https://w.example/reports?provider=cloudflare',
+      'read-back targets the /reports sibling route');
+  }
+
+  // (b) writes report the real outcome, not unconditional success.
+  {
+    const disabled = makeCrowdSandbox(
+      { crowdReportEnabled: false, crowdReportEndpoint: 'https://w.example/report', crowdReportToken: '' }, () => ({})
+    );
+    const r1 = await disabled.__crowd.maybeSubmitCrowdReport('cloudflare', ['x'], 'a.com');
+    check(r1.sent === false && r1.reason === 'disabled', 'write disabled => {sent:false,reason:disabled}');
+    check(disabled.__fetchCalls.length === 0, 'write disabled => no network call');
+
+    const okSandbox = makeCrowdSandbox(
+      { crowdReportEnabled: true, crowdReportEndpoint: 'https://w.example/report', crowdReportToken: '' },
+      () => ({ ok: true, status: 200 })
+    );
+    const r2 = await okSandbox.__crowd.maybeSubmitCrowdReport('cloudflare', ['x'], 'a.com');
+    check(r2.sent === true, 'write ok => {sent:true}');
+
+    const httpFail = makeCrowdSandbox(
+      { crowdReportEnabled: true, crowdReportEndpoint: 'https://w.example/report', crowdReportToken: '' },
+      () => ({ ok: false, status: 429 })
+    );
+    const r3 = await httpFail.__crowd.maybeSubmitCrowdReport('cloudflare', ['x'], 'a.com');
+    check(r3.sent === false && r3.reason === 'http-429', 'write HTTP fail => reason http-429');
+
+    const netFail = makeCrowdSandbox(
+      { crowdReportEnabled: true, crowdReportEndpoint: 'https://w.example/report', crowdReportToken: '' },
+      () => { throw new Error('boom'); }
+    );
+    const r4 = await netFail.__crowd.maybeSubmitCrowdReport('cloudflare', ['x'], 'a.com');
+    check(r4.sent === false && r4.reason === 'network', 'write network error => reason network');
+
+    const empty = makeCrowdSandbox(
+      { crowdReportEnabled: true, crowdReportEndpoint: 'https://w.example/report', crowdReportToken: '' }, () => ({})
+    );
+    const r5 = await empty.__crowd.maybeSubmitCrowdReport('cloudflare', [], 'a.com');
+    check(r5.sent === false && r5.reason === 'nothing-to-report', 'empty notes => nothing-to-report');
+  }
+
+  // ── report ─────────────────────────────────────────────────
+  if (failures.length) {
+    console.error(`\n✗ test-background: ${failures.length} failure(s), ${pass} passed:`);
+    for (const f of failures) console.error('  - ' + f);
+    process.exit(1);
+  }
+  console.log(`✓ test-background: ${pass} assertions passed.`);
+})();

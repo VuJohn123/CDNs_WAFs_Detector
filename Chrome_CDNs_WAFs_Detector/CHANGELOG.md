@@ -522,3 +522,27 @@ One corrupt provider record made the entire dashboard 500, and the error page in
 Added six regression cases to `test/test-worker.js` (non-object bodies, non-array stored value, corrupt stored value on POST and on GET /reports, and dashboard resilience + no error leakage), and made the test client use a unique source IP per call so the worker's per-IP rate limiter can't cause cross-test 429s as the suite grows. `test-worker` now 46 assertions.
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.22.
+
+## v9.5.23 — crowd reporting: honor "off by default", honest write results, doc fixes
+
+No detection changes. A full audit of the Worker **and its connection to the extension** found a privacy regression and several stale/misleading docs. All fixed.
+
+### Fixed (privacy) — read-back leaked data even with reporting OFF
+`fetchCrowdReports()` gated only on the endpoint (which is **pre-filled by default**), and `getCrowdReports` runs on every provider-detail render. So with reporting **off**, merely opening a provider's page still did `GET /reports?provider=…` to the maintainer's Worker — leaking the user's IP and which provider they were inspecting, contradicting the "nothing is sent unless you enable it" promise. The read-back is now gated on `crowdReportEnabled` exactly like writes.
+
+### Fixed — "Send report" claimed success on failure
+`maybeSubmitCrowdReport()` swallowed all errors and the handler always replied `{ok:true}`, so the UI showed "✓ Reported (if enabled)" even on a 401/network failure. It now returns a real `{sent, reason}` (`disabled` / `no-endpoint` / `network` / `http-<status>` / `nothing-to-report`), and the popup shows ✓ only on a confirmed 2xx and otherwise a specific "✗ Not sent — …" message (new `crowdFailReason()` helper).
+
+### Fixed — "Test connection" ignored the token you typed
+The handler read the saved token while the endpoint was read live from the field, so testing a freshly typed token used the old one. The popup now passes the typed token through and the handler prefers it.
+
+### Fixed — stale shipped `worker/README.md`
+The in-build copy (shipped to users, both builds) still claimed "no domain … ever sent" and "no authentication" — both false since v9.5.9 / v9.5.21. Replaced with accurate content (domain is sent; `AUTH_TOKEN`; rate limit; 4 KB cap; no-store).
+
+### Fixed — stale "no authentication" comments
+Corrected the now-inaccurate comments in `background.js` and `popup.js` that told maintainers the Worker endpoints have no auth.
+
+### Tests
+Added 11 assertions to `test/test-background.js` (now 42): read-back makes **no** network call when disabled and does call `/reports` when enabled; writes return the correct `{sent,reason}` for disabled / ok / http-429 / network-error / empty-notes. `grabFunction` now preserves a leading `async`.
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.23.

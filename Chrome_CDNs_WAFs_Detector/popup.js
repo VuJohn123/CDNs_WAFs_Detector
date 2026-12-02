@@ -1027,6 +1027,18 @@ function sectionHdr(title) {
 }
 const escHtml = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
+// Human-readable explanation for a failed crowd-report write (see
+// maybeSubmitCrowdReport() in background.js for the reason codes).
+function crowdFailReason(reason) {
+  switch (reason) {
+    case 'disabled':      return 'crowd reporting is off in Settings';
+    case 'no-endpoint':   return 'no endpoint is configured';
+    case 'network':       return 'the endpoint was unreachable';
+    case 'nothing-to-report': return 'there was nothing to report';
+    default:              return reason ? `the endpoint returned ${String(reason).replace(/^http-/, 'HTTP ')}` : 'unknown error';
+  }
+}
+
 // ── B3: Export ───────────────────────────────────────────────
 function downloadBlob(filename, mime, content) {
   const blob = new Blob([content], { type: mime });
@@ -1672,9 +1684,9 @@ function renderDetail(result, pid) {
       const header = btn.dataset.header;
       chrome.runtime.sendMessage({ action: 'submitCrowdReport', providerId: pid, notes: `Unrecognized header: ${header}`, domain }, res => {
         const resultEl = document.getElementById('crowdSubmitResult');
-        if (resultEl) resultEl.innerHTML = `<div class="breakdown-note" style="margin-top:6px">✓ Reported "${escHtml(header)}" (if crowd reporting is enabled in Settings).</div>`;
-        btn.disabled = true;
-        btn.textContent = `✓ ${header}`;
+        const ok = res && res.sent;
+        if (resultEl) resultEl.innerHTML = `<div class="breakdown-note" style="margin-top:6px">${ok ? `✓ Reported "${escHtml(header)}".` : `✗ Not sent — ${escHtml(crowdFailReason(res && res.reason))}.`}</div>`;
+        if (ok) { btn.disabled = true; btn.textContent = `✓ ${header}`; }
       });
     });
   });
@@ -1697,9 +1709,10 @@ function renderDetail(result, pid) {
   });
   // Crowd-report feedback loop: show what others have already reported for
   // this provider, tallied by note text, and flag any that match a header
-  // this exact scan also flagged as unrecognized. Purely informational —
-  // this never feeds into detection/scoring, since the Worker's endpoints
-  // have no authentication and the data isn't verified.
+  // this exact scan also flagged as unrecognized. Purely informational — this
+  // never feeds into detection/scoring, since reports are unverified user
+  // submissions. Like writes, the read-back only happens when crowd reporting
+  // is enabled (gated in fetchCrowdReports()).
   chrome.runtime.sendMessage({ action: 'getCrowdReports', providerId: pid }, res => {
     const panel = document.getElementById('crowdReportsPanel');
     if (!panel) return;
@@ -1725,10 +1738,11 @@ function renderDetail(result, pid) {
   document.getElementById('crowdSubmitBtn').addEventListener('click', () => {
     const note = document.getElementById('crowdNoteInput').value.trim();
     if (!note) return;
-    chrome.runtime.sendMessage({ action: 'submitCrowdReport', providerId: pid, notes: note, domain }, () => {
+    chrome.runtime.sendMessage({ action: 'submitCrowdReport', providerId: pid, notes: note, domain }, res => {
       document.getElementById('crowdNoteInput').value = '';
       const resultEl = document.getElementById('crowdSubmitResult');
-      if (resultEl) resultEl.innerHTML = '<div class="breakdown-note" style="margin-top:6px">✓ Sent (if crowd reporting is enabled in Settings).</div>';
+      const ok = res && res.sent;
+      if (resultEl) resultEl.innerHTML = `<div class="breakdown-note" style="margin-top:6px">${ok ? '✓ Sent.' : `✗ Not sent — ${escHtml(crowdFailReason(res && res.reason))}.`}</div>`;
     });
   });
 
@@ -2106,10 +2120,11 @@ function renderSettings(settings) {
     const btn = document.getElementById('testConnectionBtn');
     const out = document.getElementById('testConnectionResult');
     const endpoint = document.getElementById('crowdEndpointInput').value.trim();
+    const token = document.getElementById('crowdTokenInput').value.trim();
     btn.disabled = true;
     btn.textContent = '🔌 Testing…';
     out.innerHTML = '';
-    chrome.runtime.sendMessage({ action: 'testCrowdEndpoint', endpoint }, res => {
+    chrome.runtime.sendMessage({ action: 'testCrowdEndpoint', endpoint, token }, res => {
       btn.disabled = false;
       btn.textContent = '🔌 Test connection';
       const color = res?.ok ? 'var(--green,#2ecc71)' : 'var(--red,#e5484d)';

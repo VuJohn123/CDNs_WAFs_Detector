@@ -3,14 +3,17 @@
 This is **not loaded by the extension**. It's a separate Cloudflare Worker
 you can deploy yourself if you want to turn on "Crowd-sourced signatures"
 in the extension's Settings page. The extension works completely fine
-without ever deploying this — the feature defaults to **off**.
+without ever deploying this — the feature defaults to **off**, and nothing
+is sent off-device unless the user explicitly enables it.
 
 ## What it does
 
-Collects small, anonymous notes like *"saw header X-Foo-Edge on
-Cloudflare that isn't tracked yet"*, grouped by provider. Nothing else —
-no domain, no IP, no per-scan data is ever sent (see
-`maybeSubmitCrowdReport()` in `background.js`).
+Collects small notes like *"saw header X-Foo-Edge on Cloudflare that isn't
+tracked yet"*, grouped by provider — plus, since v9.5.9, the **domain** the
+header was seen on (so a reviewer can tell a real provider-wide signal from
+a header that only ever shows up on one site). No IP address is ever sent.
+Because the domain is included, treat the report store as sensitive — see
+`AUTH_TOKEN` below. (See `maybeSubmitCrowdReport()` in `background.js`.)
 
 ## Deploy it yourself
 
@@ -42,20 +45,40 @@ kv_namespaces = [
 After `wrangler deploy`, you'll get a URL like
 `https://cdnwaf-crowd-signatures.<your-subdomain>.workers.dev`.
 
+## Protect it with `AUTH_TOKEN` (recommended)
+
+The report store holds domains, and the dashboard lists them. To require a
+secret on **every** route, set an `AUTH_TOKEN` Worker secret:
+
+```bash
+wrangler secret put AUTH_TOKEN
+# paste a long random string when prompted
+```
+
+Then put the same token in the extension's Settings (token field). When
+`AUTH_TOKEN` is set, requests must carry `Authorization: Bearer <token>`
+(the extension) or `?token=<token>` (a browser). When it is unset the
+Worker is open, as before — so set it before storing real domains. Token
+comparison is constant-time and all responses are `Cache-Control: no-store`.
+
 ## Wire it up in the extension
 
 1. Open the extension popup → **⚙ Settings**.
-2. Toggle **Enable reporting** on.
-3. Paste `https://your-worker-url/report` into the endpoint field.
+2. Toggle **Enable reporting** on (it is off by default).
+3. Paste `https://your-worker-url/report` into the endpoint field (and the
+   token, if you set `AUTH_TOKEN`).
 
 ## Reviewing submitted reports
 
-`GET https://your-worker-url/reports?provider=cloudflare` returns the raw
-JSON list for that provider. This endpoint has **no authentication** in
-the code as shipped — add your own (a shared secret header, Cloudflare
-Access, etc.) before relying on it for anything beyond casual personal use.
+`GET https://your-worker-url/` (or `/dashboard`) renders a built-in HTML
+dashboard. `GET https://your-worker-url/reports?provider=cloudflare`
+returns the raw JSON list for that provider. Both require the `AUTH_TOKEN`
+(via `?token=` in a browser, or `Authorization: Bearer`) once you've set it.
 
-## Limits baked into the Worker
+## Limits and abuse controls baked into the Worker
 
 - Max 5 note strings per report, 300 chars each (truncated, not rejected).
 - Max 500 stored reports per provider (oldest dropped first).
+- Request body capped at 4 KB — larger `POST /report` bodies get `413`.
+- Best-effort per-IP rate limit on `POST /report` (30/min).
+- All responses are `Cache-Control: no-store`.

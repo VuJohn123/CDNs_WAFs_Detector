@@ -1340,13 +1340,16 @@ async function setSettings(patch) {
   return next;
 }
 async function maybeSubmitCrowdReport(providerId, unknownHeaderNames, domain) {
-  if (!unknownHeaderNames.length) return;
+  if (!unknownHeaderNames.length) return { sent: false, reason: 'nothing-to-report' };
   const settings = await getSettings();
-  if (!settings.crowdReportEnabled || !settings.crowdReportEndpoint) return;
+  // Reporting must be explicitly enabled AND have an endpoint. (The endpoint is
+  // pre-filled by default, so the enabled check is what actually gates sending.)
+  if (!settings.crowdReportEnabled) return { sent: false, reason: 'disabled' };
+  if (!settings.crowdReportEndpoint) return { sent: false, reason: 'no-endpoint' };
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (settings.crowdReportToken) headers['Authorization'] = `Bearer ${settings.crowdReportToken}`;
-    await fetchT(settings.crowdReportEndpoint, {
+    const res = await fetchT(settings.crowdReportEndpoint, {
       method: 'POST',
       headers,
       // domain is included deliberately (as of v9.5.9) so a report saying
@@ -1361,16 +1364,21 @@ async function maybeSubmitCrowdReport(providerId, unknownHeaderNames, domain) {
       // previous (now-inaccurate) "never your domain" claim.
       body: JSON.stringify({ providerId, unknownHeaderNames, domain, engineVersion: ENGINE_VERSION })
     }, 5000);
-  } catch { /* best-effort, never block or surface errors to the user */ }
+    // Report the real outcome so the UI can stop claiming success on failure.
+    return res.ok ? { sent: true } : { sent: false, reason: `http-${res.status}` };
+  } catch {
+    return { sent: false, reason: 'network' };
+  }
 }
 
 // ── Crowd-report feedback loop: read back what others have reported ──
-// Purely informational. The Worker's /report and /reports endpoints have
-// NO authentication (documented in worker/README.md) — anyone can POST a
-// fabricated report. So this data is shown to the person as "others also
-// saw this" context only; it never feeds into detection scoring or
-// verdicts. Cached in memory for 10 minutes per provider so opening a
-// provider's detail view repeatedly doesn't hammer the Worker.
+// Purely informational. Reports are user-submitted and unverified (and the
+// Worker may require an AUTH_TOKEN), so this data is shown to the person as
+// "others also saw this" context only; it never feeds into detection scoring
+// or verdicts. Cached in memory for 10 minutes per provider so opening a
+// provider's detail view repeatedly doesn't hammer the Worker. Like writes,
+// this read-back is gated on crowdReportEnabled — nothing is sent off-device
+// unless the person has opted in.
 const CROWD_REPORTS_CACHE_MS = 10 * 60 * 1000;
 const _crowdReportsCache = new Map(); // providerId -> { ts, reports }
 
@@ -1386,7 +1394,12 @@ async function fetchCrowdReports(providerId) {
   if (cached && Date.now() - cached.ts < CROWD_REPORTS_CACHE_MS) return cached.reports;
 
   const settings = await getSettings();
-  if (!settings.crowdReportEndpoint) return [];
+  // Gate the read-back on the SAME opt-in as writes. The endpoint is pre-filled
+  // by default, so without this check merely opening a provider's detail view
+  // would still GET the maintainer's Worker (leaking the user's IP + which
+  // provider they're inspecting) even when reporting is OFF — contradicting the
+  // "nothing is sent unless you enable it" promise.
+  if (!settings.crowdReportEnabled || !settings.crowdReportEndpoint) return [];
   try {
     const base = crowdReportsBaseUrl(settings.crowdReportEndpoint);
     const headers = {};
@@ -2425,7 +2438,7 @@ chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
   }
   if (msg.action === 'submitCrowdReport') {
     maybeSubmitCrowdReport(msg.providerId, msg.notes ? [msg.notes] : [], msg.domain)
-      .then(() => sendResponse({ ok: true }));
+      .then(result => sendResponse(result || { sent: false, reason: 'error' }));
     return true;
   }
   if (msg.action === 'runDiagnostics') {
@@ -2442,8 +2455,11 @@ chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
         // GET the dashboard root rather than POSTing a real report — this
         // confirms the Worker is deployed and reachable without writing
         // any test data into real report storage.
-        const { crowdReportToken } = await getSettings();
-        const headers = crowdReportToken ? { Authorization: `Bearer ${crowdReportToken}` } : {};
+        // Prefer the token typed into the field (msg.token) so "Test" validates
+        // what the user is looking at; fall back to the saved one.
+        const saved = await getSettings();
+        const token = (msg.token != null ? msg.token : saved.crowdReportToken) || '';
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
         const res = await fetchT(base || endpoint, { headers }, 8000);
         const ms = Date.now() - start;
         if (res.ok) {
