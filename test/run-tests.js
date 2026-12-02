@@ -77,6 +77,25 @@ for (const p of P) {
   }
 }
 
+// ── no-bịa audit: signals scored must be produced, not invented ──
+// Every signal a provider's score() reads must either come from its own
+// freshSignals() or be a known externally-injected corroborator. This guards
+// the project's core rule (no fabricated signals) as an automated check.
+const EXTERNAL_SIGNALS = new Set(['ipEvidenceMatch']); // injected from IP/PTR/RDAP
+for (const p of P) {
+  const produced = new Set(Object.keys(p.freshSignals()));
+  const scoreSrc = p.score.toString();
+  const refs = [...scoreSrc.matchAll(/\bs\.([a-zA-Z0-9_]+)/g)].map(m => m[1]);
+  for (const r of refs) {
+    check(produced.has(r) || EXTERNAL_SIGNALS.has(r),
+      `${p.id}: score() reads signal '${r}' not produced by freshSignals() (invented signal?)`);
+  }
+  // knownHeaders must be an explicit array (empty is fine) so the unknown-header
+  // filter sees the provider's vocabulary as intentional, not forgotten.
+  check(Array.isArray(p.knownHeaders),
+    `${p.id}: knownHeaders must be an explicit array (use [] if none)`);
+}
+
 // ── provider-meta.js ids must equal registry ids ─────────────
 const metaSrc = fs.readFileSync(path.join(BUILD, 'provider-meta.js'), 'utf8');
 const metaIds = [...metaSrc.matchAll(/^\s*'?([a-z0-9_]+)'?\s*:\s*\{\s*name:/gmi)].map(m => m[1]);

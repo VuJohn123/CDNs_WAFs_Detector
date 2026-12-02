@@ -24,6 +24,11 @@ self.CDN_PROVIDERS.push({
 
   probes: [],
 
+  // Reads only the standard `server` header (already in STANDARD_HTTP_HEADERS);
+  // no provider-specific header vocabulary. Explicit [] so the no-bịa audit
+  // sees this as intentional, not missing.
+  knownHeaders: [],
+
   cnamePatterns: [
     { re: /\.up\.railway\.app$/, signal: 'railwayCname' },
   ],

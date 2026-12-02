@@ -32,6 +32,9 @@ self.CDN_PROVIDERS.push({
   },
 
   probes: [],
+  // No provider-specific response headers — detection is CNAME + body + cookie
+  // only. Explicit [] so the no-bịa audit sees this as intentional.
+  knownHeaders: [],
   cnamePatterns: [
     { re: /\.cdn\.arvancloud\.ir$/,  signal: 'arvanCname' },
     { re: /\.cdn\.arvancloud\.com$/, signal: 'arvanCname' },

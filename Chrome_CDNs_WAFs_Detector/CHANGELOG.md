@@ -585,3 +585,15 @@ The "stale worker README / stale no-auth comment" bug recurred across releases, 
 `release.yml` now unzips each built artifact and asserts it is MV3, carries the tag version, and contains its referenced popup/background files — catching "green in repo, broken in zip" before publishing.
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.25.
+
+## v9.5.26 — no-bịa automated audit (signals must be real, not invented)
+
+No detection changes — this makes the project's core "no fabrication" rule an automated check instead of a manual discipline.
+
+### Added — signal-provenance check (`test/run-tests.js`)
+For all 98 providers, every signal a `score()` reads (`s.<name>`) must be produced by that provider's own `freshSignals()` or be a known externally-injected corroborator (`ipEvidenceMatch`, from IP/PTR/RDAP evidence). A provider that scores a signal it never produces now fails the build — that's the definition of an invented signal, caught mechanically. (+849 assertions, run-tests now 2865.)
+
+### Added — `knownHeaders` must be explicit
+The unknown-header crowd filter only sees providers that declare a `knownHeaders` array. Three providers (`arvancloud`, `vncdn`, `railway`) read only standard headers (or none), so their vocabulary was implicit. Made `knownHeaders: []` explicit in each, and the audit now asserts every provider declares an array — so a forgotten `knownHeaders` can't silently make a provider's own headers look "unknown."
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.26.
