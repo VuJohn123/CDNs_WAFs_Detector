@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extName__",
-  "version": "9.5.29",
+  "version": "9.5.30",
   "description": "Detect 98 CDN/WAF/Bot-Management/edge-hosting providers via domain or direct IP scan — with passive ambient detection, watchlists synced across devices, distributed global probing, crowd-sourced signature reporting, and hardened scoring against false-positive corroboration.",
   "minimum_chrome_version": "116",
   "default_locale": "en",
@@ -65,7 +65,11 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "cdns-wafs-detector@example.com",
-      "strict_min_version": "115.0"
+      "strict_min_version": "115.0",
+      "data_collection_permissions": {
+        "required": ["none"],
+        "optional": ["websiteContent", "browsingActivity"]
+      }
     }
   },
   "sidebar_action": {

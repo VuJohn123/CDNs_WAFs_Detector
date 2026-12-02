@@ -636,3 +636,19 @@ No detection or code changes. Documentation only (infrastructure guidance).
 The in-Worker rate limiter is per-isolate and best-effort, so it can't provide a hard account-wide quota on its own. Both worker READMEs (`worker-README.md` and the in-extension `worker/README.md`) now document how to add a native **Cloudflare Rate Limiting rule** in front of the Worker — a dashboard configuration (no code change) that caps `POST /report` globally at the edge before requests reach any isolate. The docs frame the edge rule and the in-Worker limiter as complementary layers (hard global ceiling + per-isolate speed bump that also works in `wrangler dev`/tests), and note no Durable Object is required for the global-quota case.
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.29.
+
+## v9.5.30 — Firefox AMO data-collection consent (compliance blocker)
+
+No detection changes. Fixes a store-submission blocker.
+
+### Fixed — Firefox manifest rejected by addons.mozilla.org
+Since **2025-11-03** AMO requires `browser_specific_settings.gecko.data_collection_permissions` on new submissions, and Mozilla is extending enforcement to all extensions through H1 2026. The Firefox manifest declared only `id` + `strict_min_version`, so it would be rejected at upload. Added:
+```json
+"data_collection_permissions": { "required": ["none"], "optional": ["websiteContent", "browsingActivity"] }
+```
+This is the honest declaration for this extension: nothing is transmitted without consent (crowd reporting is **off by default**), and when a user opts in, a report carries the page headers (`websiteContent`) and the domain (`browsingActivity`) — see `maybeSubmitCrowdReport()`.
+
+### Tests
+`test/test-manifest.js` now asserts the Firefox manifest declares `data_collection_permissions`, that `required` is exactly `["none"]`, that every `optional` entry is a valid taxonomy type, and that `websiteContent` + `browsingActivity` are present — so the consent declaration can't silently regress or drift from what the code actually sends.
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.30.

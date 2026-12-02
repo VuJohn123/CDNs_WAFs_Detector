@@ -115,6 +115,30 @@ if (manifests.Chrome_CDNs_WAFs_Detector && manifests.FireFox_CDNs_WAFs_Detector)
   check(f.background && Array.isArray(f.background.scripts), 'Firefox: background.scripts[] required');
   check(f.browser_specific_settings && f.browser_specific_settings.gecko, 'Firefox: gecko settings required');
   check(f.browser_specific_settings.gecko.id, 'Firefox: gecko.id required');
+
+  // ── AMO data-collection consent (mandatory since 2025-11-03) ──
+  // Firefox rejects new submissions without gecko.data_collection_permissions.
+  // This extension is opt-in for any off-device transmission (crowd reporting
+  // is OFF by default), so it must declare required:["none"] and the optional
+  // categories it CAN send when the user enables reporting.
+  const dc = f.browser_specific_settings.gecko.data_collection_permissions;
+  check(dc && typeof dc === 'object', 'Firefox: gecko.data_collection_permissions required (AMO)');
+  if (dc) {
+    check(Array.isArray(dc.required) && dc.required.length === 1 && dc.required[0] === 'none',
+      'Firefox: data_collection_permissions.required must be ["none"] (reporting is opt-in)');
+    const VALID_OPTIONAL = new Set(['authenticationInfo', 'bookmarksInfo', 'browsingActivity',
+      'financialAndPaymentInfo', 'healthInfo', 'locationInfo', 'personalCommunications',
+      'personallyIdentifyingInfo', 'searchTerms', 'technicalAndInteraction', 'websiteActivity',
+      'websiteContent']);
+    check(Array.isArray(dc.optional), 'Firefox: data_collection_permissions.optional must be an array');
+    if (Array.isArray(dc.optional)) {
+      check(dc.optional.every(x => VALID_OPTIONAL.has(x)),
+        `Firefox: data_collection_permissions.optional has invalid types: ${dc.optional.filter(x => !VALID_OPTIONAL.has(x)).join(', ')}`);
+      // The crowd report sends page headers + the domain → these two are honest.
+      check(dc.optional.includes('websiteContent') && dc.optional.includes('browsingActivity'),
+        'Firefox: optional must include websiteContent + browsingActivity (crowd report contents)');
+    }
+  }
 }
 
 // ── build parity: byte-identical except manifest.json ────────
