@@ -136,6 +136,11 @@ async function call(method, url, env, opts) {
     const res = await call('GET', 'http://x/', env);
     check(res.status === 200, 'dashboard => 200');
     check(res.headers.get('Cache-Control') === 'no-store', 'dashboard no-store');
+    // Transport hardening: no referrer leak (protects ?token=), no MIME sniff,
+    // and a strict CSP on the HTML dashboard.
+    check(res.headers.get('Referrer-Policy') === 'no-referrer', 'dashboard Referrer-Policy no-referrer');
+    check(res.headers.get('X-Content-Type-Options') === 'nosniff', 'dashboard nosniff');
+    check(/default-src 'none'/.test(res.headers.get('Content-Security-Policy') || ''), 'dashboard strict CSP');
     const html = await res.text();
     check(html.includes('fastly'), 'dashboard lists the provider');
     check(html.includes('x-served-by'), 'dashboard shows the note');
@@ -145,6 +150,9 @@ async function call(method, url, env, opts) {
   {
     const res = await call('GET', 'http://x/nope', makeEnv());
     check(res.status === 404, 'unknown route => 404');
+    // JSON responses carry the same transport-hardening headers.
+    check(res.headers.get('Referrer-Policy') === 'no-referrer', 'json Referrer-Policy no-referrer');
+    check(res.headers.get('X-Content-Type-Options') === 'nosniff', 'json nosniff');
   }
 
   // ── regression: malformed / poisoned data must never crash ──

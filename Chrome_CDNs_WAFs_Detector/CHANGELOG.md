@@ -609,3 +609,21 @@ CI now runs the full suite on both Node 20 and 22 (was single-version via `.nvmr
 Beyond "does `## v<version>` exist", the suite now asserts the CHANGELOG's `## vX.Y.Z` headings are **unique**, **strictly ascending** in file order (the sequential-bump rule), and that the **highest equals the package version** — so a misordered or duplicated version heading fails the build. (+6 assertions, test-manifest now 53.)
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.27.
+
+## v9.5.28 — transport hardening: referrer, nosniff, dashboard CSP
+
+No detection changes. Hardens the Worker's HTTP responses.
+
+### Added — `Referrer-Policy: no-referrer` on every response
+The crowd endpoint accepts `?token=` in the query string. Without this header a browser could leak the full URL (token included) to any third-party resource via the `Referer` header. All Worker responses now send `Referrer-Policy: no-referrer`.
+
+### Added — `X-Content-Type-Options: nosniff`
+JSON and HTML responses now declare `nosniff` so a browser can't MIME-sniff a response body into something executable.
+
+### Added — strict CSP on the HTML dashboard
+The dashboard is a single self-contained document (inline `<style>`, no scripts; all dynamic values already `escHtml`'d). It now ships `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` so even a future edit can't introduce a script-injection vector.
+
+### Tests
+`test/test-worker.js` now asserts the hardening headers on both the dashboard (HTML) and a JSON error response. (+5 assertions, test-worker now 57.)
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.28.

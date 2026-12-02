@@ -70,6 +70,10 @@ function withCors(resp) {
   h.set('Access-Control-Allow-Headers', 'Content-Type');
   // Reports and the dashboard are sensitive; never let a shared cache keep them.
   h.set('Cache-Control', 'no-store');
+  // Never leak the ?token= query param (or any URL) to third parties via Referer.
+  h.set('Referrer-Policy', 'no-referrer');
+  // Don't let a browser MIME-sniff a JSON/text body into something executable.
+  h.set('X-Content-Type-Options', 'nosniff');
   return new Response(resp.body, { status: resp.status, headers: h });
 }
 const json = (data, status = 200) =>
@@ -77,7 +81,16 @@ const json = (data, status = 200) =>
     status, headers: { 'Content-Type': 'application/json' }
   }));
 const html = (body, status = 200) =>
-  new Response(body, { status, headers: { 'Content-Type': 'text/html;charset=UTF-8', 'Cache-Control': 'no-store' } });
+  withCors(new Response(body, {
+    status,
+    headers: {
+      'Content-Type': 'text/html;charset=UTF-8',
+      // The dashboard is a single self-contained document with inline <style>
+      // and no scripts; lock it down so even a future edit can't introduce a
+      // script-injection vector. (All dynamic values are already escHtml'd.)
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    }
+  }));
 
 function escHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
