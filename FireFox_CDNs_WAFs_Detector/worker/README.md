@@ -85,3 +85,22 @@ returns the raw JSON list for that provider. Both require the `AUTH_TOKEN`
   bursts). This is a speed bump, not a global quota — for a hard guarantee set
   `AUTH_TOKEN` and front the Worker with Cloudflare Rate Limiting / WAF.
 - All responses are `Cache-Control: no-store`.
+
+## Hard global rate limiting (optional, Cloudflare Rate Limiting rule)
+
+The in-Worker limiter is **per-isolate** and best-effort: Cloudflare runs the
+Worker in many isolates, so a client can exceed "30/min" by hitting different
+ones. For a *global* quota that holds across all isolates, add a native
+**Cloudflare Rate Limiting rule** in front of the Worker (dashboard config, no
+code change):
+
+1. Cloudflare dashboard → **Security → WAF → Rate limiting rules**.
+2. **If** `Hostname` = your Worker host **and** `URI Path` = `/report` **and**
+   **Method** = `POST`, **then** *Block* when the rate exceeds e.g. **60 req /
+   60 s**, keyed on **IP**.
+3. Save. The rule runs at the edge **before** the Worker, capping total traffic
+   globally.
+
+The edge rule (hard global ceiling) and the in-Worker limiter (per-isolate, also
+active in `wrangler dev`/tests) are complementary layers — no Durable Object
+needed for the global-quota case.

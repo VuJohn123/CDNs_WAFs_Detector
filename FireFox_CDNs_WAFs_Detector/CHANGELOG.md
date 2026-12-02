@@ -627,3 +627,12 @@ The dashboard is a single self-contained document (inline `<style>`, no scripts;
 `test/test-worker.js` now asserts the hardening headers on both the dashboard (HTML) and a JSON error response. (+5 assertions, test-worker now 57.)
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.28.
+
+## v9.5.29 — document hard global rate limiting (Cloudflare Rate Limiting rule)
+
+No detection or code changes. Documentation only (infrastructure guidance).
+
+### Added — Cloudflare native Rate Limiting rule guide
+The in-Worker rate limiter is per-isolate and best-effort, so it can't provide a hard account-wide quota on its own. Both worker READMEs (`worker-README.md` and the in-extension `worker/README.md`) now document how to add a native **Cloudflare Rate Limiting rule** in front of the Worker — a dashboard configuration (no code change) that caps `POST /report` globally at the edge before requests reach any isolate. The docs frame the edge rule and the in-Worker limiter as complementary layers (hard global ceiling + per-isolate speed bump that also works in `wrangler dev`/tests), and note no Durable Object is required for the global-quota case.
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.29.

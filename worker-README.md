@@ -113,3 +113,30 @@ JSON list for a single provider. Both require the `AUTH_TOKEN` (via
   not a global quota — for a hard guarantee, front the Worker with a real
   limiter (Cloudflare Rate Limiting or a Durable Object).
 - All responses are `Cache-Control: no-store`.
+
+## Hard global rate limiting with a Cloudflare Rate Limiting rule (optional)
+
+The in-Worker limiter above is **per-isolate** and best-effort: Cloudflare
+runs your Worker in many isolates across hundreds of locations, so a determined
+client can exceed "30/min" by hitting different isolates. For a *global*,
+account-wide quota that holds regardless of isolate count, add a **native
+Cloudflare Rate Limiting rule** in front of the Worker. This is a dashboard
+configuration, not code — the Worker stays unchanged.
+
+1. In the Cloudflare dashboard, open your zone (the `workers.dev` subdomain is
+   covered by a zone you own; if you deploy on `*.workers.dev` without a custom
+   domain, add a route/zone first, or apply the rule at the account level under
+   **Security → WAF → Rate limiting rules**).
+2. Create a **Rate limiting rule**:
+   - **If** `Hostname` equals your Worker host **and** `URI Path` equals
+     `/report` **and** the request **Method** is `POST`.
+   - **Then** *Block* (or *Managed Challenge*) when the rate exceeds your
+     threshold, e.g. **60 requests / 60 seconds**, keyed on **IP**.
+3. Save and deploy. The rule runs at Cloudflare's edge **before** the request
+   reaches your Worker, so it caps total traffic across all isolates.
+
+The native rule and the in-Worker limiter are complementary layers: the edge
+rule provides the hard global ceiling; the in-Worker limiter still protects
+deployments where no edge rule is configured (and keeps working in local
+`wrangler dev` / tests). You do not need a Durable Object for this — the native
+Rate Limiting rule covers the global-quota case with zero code.
