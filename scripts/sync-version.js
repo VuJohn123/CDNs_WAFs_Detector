@@ -38,6 +38,21 @@ function changelogHasVersion(mdPath, version) {
   return heading.test(src);
 }
 
+// Keep package-lock.json's embedded version fields in lockstep with
+// package.json (both the top-level "version" and packages[""].version), so
+// `npm ci` stays deterministic and never reports drift.
+function syncLockfileVersion(version) {
+  const lockPath = path.join(ROOT, 'package-lock.json');
+  if (!fs.existsSync(lockPath)) return { ok: true, current: version };
+  const src = fs.readFileSync(lockPath, 'utf8');
+  const out = src
+    .replace(/("version"\s*:\s*")([^"]*)(")/, `$1${version}$3`)
+    .replace(/("packages"\s*:\s*\{\s*""\s*:\s*\{[^}]*?"version"\s*:\s*")([^"]*)(")/s, `$1${version}$3`);
+  if (out !== src && !CHECK_ONLY) fs.writeFileSync(lockPath, out);
+  const current = readJSON(lockPath).version;
+  return { ok: current === version, current };
+}
+
 function main() {
   const pkg = readJSON(path.join(ROOT, 'package.json'));
   const version = String(pkg.version || '').trim();
@@ -61,14 +76,17 @@ function main() {
     }
   }
 
+  const lock = syncLockfileVersion(version);
+  if (!lock.ok) problems.push(`package-lock.json version is "${lock.current}" (expected ${version})`);
+
   if (problems.length) {
     console.error('Version drift detected:');
     for (const p of problems) console.error('  - ' + p);
-    if (CHECK_ONLY) console.error('\nRun `npm run version:sync` to fix the manifests.');
+    if (CHECK_ONLY) console.error('\nRun `npm run version:sync` to fix the manifests and lockfile.');
     process.exit(1);
   }
 
-  console.log(`Version ${version} in sync across package.json, both manifests, and both CHANGELOGs.`);
+  console.log(`Version ${version} in sync across package.json, package-lock.json, both manifests, and both CHANGELOGs.`);
 }
 
 main();

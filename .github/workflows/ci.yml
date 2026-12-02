@@ -18,8 +18,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      - name: Install (zero deps)
-        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - name: Install (zero deps, deterministic via lockfile)
+        run: npm ci --no-audit --no-fund
 
       - name: Version single-source check
         run: npm run version:check

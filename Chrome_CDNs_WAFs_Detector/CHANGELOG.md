@@ -567,3 +567,21 @@ A per-isolate Map can't stop a distributed attacker rotating isolates/IPs. The c
 Added 6 assertions to `test/test-worker.js` (now 52): the dashboard GET is rate-limited (429 over the cap), a burst of `GET /` triggers only one KV `list()` (cache works), and `ipOf()` prefers `CF-Connecting-IP`, falls back to the first `X-Forwarded-For`, and returns `unknown` otherwise.
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.24.
+
+## v9.5.25 — CI correctness + docs-drift guard
+
+No detection changes. Infrastructure/correctness pass.
+
+### Fixed — CI `npm ci` always fell through
+`.github/workflows/{ci,release}.yml` ran `npm ci … || npm install`. With zero dependencies there was no `package-lock.json`, so `npm ci` errored every run and the fallback silently masked it (non-deterministic, noisy). Committed a minimal zero-dep `package-lock.json` and switched both workflows to a clean `npm ci`.
+
+### Added — `package-lock.json` is now version-synced
+`scripts/sync-version.js` now also keeps the lockfile's embedded `version` (top-level and `packages[""]`) in lockstep with `package.json`, verified by `version:check` — so the lockfile can never drift and `npm ci` stays deterministic.
+
+### Added — docs-drift guard (`test/test-docs.js`)
+The "stale worker README / stale no-auth comment" bug recurred across releases, so it's now pinned by a test: both `worker-README.md` files must document `AUTH_TOKEN` and state reporting is off by default, must NOT contain the historically-false phrases ("no authentication", "never your domain", "no domain, no ip", "no per-scan data is ever sent"), and `background.js`/`popup.js` must not carry the stale "no authentication" comments. Wired into `npm test` (16 assertions).
+
+### Added — release smoke-test
+`release.yml` now unzips each built artifact and asserts it is MV3, carries the tag version, and contains its referenced popup/background files — catching "green in repo, broken in zip" before publishing.
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.25.
