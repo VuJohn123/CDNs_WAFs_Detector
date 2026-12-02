@@ -51,4 +51,16 @@ Follow these standards strictly for all code and deliverables:
 - Research and use the latest relevant technologies, libraries, and best practices before implementing.
 - Do not rely on outdated or deprecated information.
 
+13. PERFORMANCE BUDGET (2026 MV3)
+- Mechanical rules are enforced by `test/test-perf.js` (no all_frames content
+  scripts, no setInterval/unload in the service worker, no keep-alive alarm).
+- Subjective page-cost budget (manual, per release): load the extension in a
+  clean Chrome profile and run DevTools > Lighthouse on a light page, a heavy
+  page, and a target CDN/WAF site. The extension must NOT trigger the "Chrome
+  extensions negatively affected" warning (i.e. < 100 ms extension scripting on
+  the page). Record First Contentful Paint with the extension enabled vs disabled;
+  the delta must be negligible. The service worker should be asleep in Task
+  Manager (Shift+Esc) when idle — steady, non-zero idle CPU means a timer or
+  keep-alive regressed.
+
 Apply all the above as non-negotiable standards for any code, system design, or technical deliverable produced.

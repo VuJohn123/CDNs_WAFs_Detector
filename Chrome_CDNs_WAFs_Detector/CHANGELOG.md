@@ -667,3 +667,15 @@ An offscreen document was created unconditionally at SW startup (`reasons: ['BLO
 `test/test-background.js` now statically asserts every numeric `periodInMinutes` is ≥ 0.5 (the 30 s floor), that no `KEEPALIVE_ALARM` remains, and that `ensureOffscreenDocument()` is not a bare top-level call but is triggered from `performScan`. (+5 assertions, test-background now 47.)
 
 Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.31.
+
+## v9.5.32 — performance-budget guards (2026 MV3 guidance)
+
+No detection changes. Adds mechanical perf guards + a manual budget.
+
+### Added — `test/test-perf.js` (wired into `npm test`)
+Pins the cheap, mechanical rules from Chrome's 2026 performance guidance so a future edit can't silently regress them: content scripts must not set `all_frames: true` (the #1 page-cost multiplier — this extension ships none, ambient detection is via `webRequest`), no `setInterval` in the service worker (unreliable in MV3; use alarms), no `unload` handlers (breaks the back/forward cache), and no keep-alive alarm (let the SW sleep). (10 assertions.)
+
+### Added — manual performance budget in `PRODUCTION.md` (item 13)
+Documents the subjective per-release check: Lighthouse on light/heavy/target pages must not trigger the "Chrome extensions negatively affected" warning (< 100 ms extension scripting), FCP delta enabled-vs-disabled must be negligible, and the service worker must be asleep when idle (steady idle CPU ⇒ a timer/keep-alive regressed).
+
+Chrome and Firefox builds remain byte-identical except `manifest.json`; both manifests are valid and at version 9.5.32.

@@ -1,6 +1,6 @@
 {
   "name": "cdns-wafs-detector",
-  "version": "9.5.31",
+  "version": "9.5.32",
   "private": true,
   "description": "CDN/WAF/Bot-Management/edge-hosting detector browser extension (Chrome + Firefox, MV3). This package.json is the single source of truth for the version; run `npm run version:sync` to propagate it into both manifests.",
   "license": "MIT",
@@ -8,7 +8,7 @@
     "version:sync": "node scripts/sync-version.js",
     "version:check": "node scripts/sync-version.js --check",
     "check": "node scripts/check-syntax.js",
-    "test": "node test/run-tests.js && node test/test-background.js && node test/test-worker.js && node test/test-manifest.js && node test/test-docs.js",
+    "test": "node test/run-tests.js && node test/test-background.js && node test/test-worker.js && node test/test-manifest.js && node test/test-docs.js && node test/test-perf.js",
     "release": "powershell -NoProfile -ExecutionPolicy Bypass -File Create-Releases.ps1"
   }
 }
